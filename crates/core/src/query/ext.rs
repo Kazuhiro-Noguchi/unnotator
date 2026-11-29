@@ -144,10 +144,8 @@ fn in_clause(column: &str, values: &[String], params: &mut Vec<Value>) -> String
     format!("{column} IN ({marks})")
 }
 
-pub fn ext_annotations(
-    conn: &Connection,
-    filter: &ExtAnnotationFilter,
-) -> Result<Vec<ExtAnnotation>, StoreError> {
+/// 絞り込みの条件（`WHERE` の文と値）。アイテムのキーだけでは、どのアセットか決まらないので `None`（0 件）。
+fn annotation_where(filter: &ExtAnnotationFilter) -> Option<(String, Vec<Value>)> {
     let mut params: Vec<Value> = Vec::new();
     let mut conditions: Vec<String> = Vec::new();
     if let Some(asset_id) = &filter.asset_id {
@@ -158,8 +156,7 @@ pub fn ext_annotations(
             params.push(Value::Text(key.clone()));
         }
     } else if filter.item_key.is_some() {
-        // アイテムのキーだけでは、どのアセットか決まらない。
-        return Ok(Vec::new());
+        return None;
     }
     if !filter.types.is_empty() {
         conditions.push(in_clause("a.type", &filter.types, &mut params));
@@ -174,6 +171,31 @@ pub fn ext_annotations(
         String::new()
     } else {
         format!("WHERE {}", conditions.join(" AND "))
+    };
+    Some((where_sql, params))
+}
+
+/// 絞り込みに合う件数（`limit`・`offset` は無視する。ページを送るときの「全部で何件」）。
+pub fn ext_annotations_total(
+    conn: &Connection,
+    filter: &ExtAnnotationFilter,
+) -> Result<u64, StoreError> {
+    let Some((where_sql, params)) = annotation_where(filter) else {
+        return Ok(0);
+    };
+    let sql = format!(
+        "SELECT COUNT(*) FROM annotations a LEFT JOIN items i ON i.id = a.item_id {where_sql}"
+    );
+    let count: i64 = conn.query_row(&sql, params_from_iter(params), |row| row.get(0))?;
+    Ok(u64::try_from(count).unwrap_or(0))
+}
+
+pub fn ext_annotations(
+    conn: &Connection,
+    filter: &ExtAnnotationFilter,
+) -> Result<Vec<ExtAnnotation>, StoreError> {
+    let Some((where_sql, mut params)) = annotation_where(filter) else {
+        return Ok(Vec::new());
     };
     params.push(Value::Integer(clamp(filter.limit)));
     params.push(Value::Integer(i64::from(filter.offset.unwrap_or(0))));

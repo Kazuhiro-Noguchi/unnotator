@@ -36,6 +36,10 @@ tauri-plugin-dialog = "2.8.4"
 tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
 specta = { version = "=2.0.0-rc.28", features = ["derive"] }
 specta-typescript = "=0.0.15"
+# 010: Python ワーカーの後片付け。Unix のセッション・Linux の prctl（libc）と、Windows の Job Object（windows-sys）。
+# どちらも MIT / Apache-2.0。Cargo.lock に tauri 経由で既にあり、バイナリの大きさは増えない。承認済み（2026-11-29。unno-93zd）
+libc = "0.2.191"
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [workspace.lints.clippy]
 unwrap_used = "deny"

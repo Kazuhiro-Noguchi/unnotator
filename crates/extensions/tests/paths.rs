@@ -81,3 +81,58 @@ fn ids_and_versions_that_could_escape_are_refused() {
             .is_ok()
     );
 }
+
+// ---- 010: Python ワーカーの置き場（data-model.md「AppPaths への追加」）----
+
+#[test]
+fn python_dirs_follow_the_data_model() {
+    let tmp = TempDir::new();
+    let data = tmp.data_dir();
+    let cache = tmp.cache_dir();
+    let paths = AppPaths::new(&data, &cache);
+    assert_eq!(
+        paths.python_env_dir("com.example.det", "1.2.3").unwrap(),
+        data.join("python/envs/com.example.det/1.2.3")
+    );
+    assert_eq!(
+        paths.python_log_file("com.example.det").unwrap(),
+        data.join("python/logs/com.example.det.log")
+    );
+    assert_eq!(paths.uv_cache_dir(), cache.join("uv"));
+    assert_eq!(
+        paths.worker_blobs_dir("s-0001").unwrap(),
+        data.join("blobs/s-0001")
+    );
+}
+
+#[test]
+fn python_dirs_refuse_names_that_leave_the_area() {
+    let tmp = TempDir::new();
+    let paths = AppPaths::new(&tmp.data_dir(), &tmp.cache_dir());
+    for id in ["../x", "a/b", "", ".hidden", "A", "a..b"] {
+        assert!(paths.python_env_dir(id, "1.0.0").is_err(), "ID {id:?}");
+        assert!(paths.python_log_file(id).is_err(), "ID {id:?}");
+    }
+    for version in ["../1", "1/2", "", "x1", "1..2"] {
+        assert!(
+            paths.python_env_dir("com.example.det", version).is_err(),
+            "版 {version:?}"
+        );
+    }
+    for session in ["../x", "a/b", "", ".s", "s\\t", "s 1"] {
+        assert!(paths.worker_blobs_dir(session).is_err(), "回 {session:?}");
+    }
+}
+
+#[test]
+fn the_portable_layout_puts_python_dirs_under_data() {
+    let paths = AppPaths::portable(Path::new("/apps/unnotator"));
+    assert_eq!(
+        paths.python_log_file("com.example.det").unwrap(),
+        Path::new("/apps/unnotator/data/python/logs/com.example.det.log")
+    );
+    assert_eq!(
+        paths.uv_cache_dir(),
+        Path::new("/apps/unnotator/data/cache/uv")
+    );
+}

@@ -57,6 +57,15 @@ pub fn required_for_method(method: &str) -> Result<Option<&'static str>, GateErr
     }
 }
 
+/// Python ワーカーが呼ぶコアのメソッド（`host/*`。`workerMethods` の表）に必要な権限。
+/// 読み取りだけで、書き込みにあたるものは表に無い（表にないものは拒否する）。
+pub fn required_for_worker_method(method: &str) -> Result<&'static str, GateError> {
+    match table()["workerMethods"].get(method) {
+        Some(Value::String(permission)) => Ok(permission.as_str()),
+        _ => Err(GateError::UnknownMethod(method.to_owned())),
+    }
+}
+
 /// コアのコマンド（`Command::name()`）に必要な権限。
 pub fn required_for_command(name: &str) -> Result<&'static str, GateError> {
     match table()["commands"].get(name) {
@@ -104,6 +113,17 @@ pub fn check_method(
         None => Ok(()),
         Some(permission) => check_permission(consent, entry, permission),
     }
+}
+
+/// ワーカーが `host/*` を呼んでよいか。`entry` は、ワーカーを起動した拡張機能
+/// （ワーカーの自己申告ではなく、ホストが経路から決めたもの）。
+pub fn check_worker_method(
+    consent: &ConsentStore,
+    entry: &ExtensionEntry,
+    method: &str,
+) -> Result<(), GateError> {
+    let permission = required_for_worker_method(method)?;
+    check_permission(consent, entry, permission)
 }
 
 /// コアのコマンドを適用してよいか（`Transaction` は、呼び出し側が中身を 1 つずつ確かめる）。

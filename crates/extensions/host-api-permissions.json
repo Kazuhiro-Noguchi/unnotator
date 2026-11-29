@@ -81,6 +81,11 @@
     "export.writeFile": "fs.export",
     "import.readFile": "fs.import"
   },
+  "workerMethods": {
+    "host/getAsset": "assets.read",
+    "host/queryAnnotations": "annotations.read",
+    "host/listLabels": "labels.read"
+  },
   "commands": {
     "create_annotation": "annotations.write",
     "update_annotation": "annotations.write",

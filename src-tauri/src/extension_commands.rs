@@ -570,6 +570,11 @@ impl ExtensionRuntime {
         &self.paths
     }
 
+    /// 同意の保存（権限の確認用。Python ワーカーの起動の許可 `StartPermit` を作るときに使う）。
+    pub(crate) fn consent_guard(&self) -> Result<std::sync::MutexGuard<'_, ConsentStore>, IpcError> {
+        self.consent.lock().map_err(lock_err)
+    }
+
     pub fn registry(&self) -> Arc<Registry> {
         self.registry
             .read()
@@ -1082,6 +1087,8 @@ pub fn override_media_type(
 // ---- コマンド ----
 
 fn changed(app: &tauri::AppHandle, reason: &str) {
+    // 無効になった・消えた拡張機能の Python ワーカーを止める
+    crate::python_commands::reconcile(app);
     if let Err(error) = (ExtensionsChanged {
         reason: reason.to_owned(),
     })
@@ -1136,8 +1143,14 @@ pub fn extension_list(
 
 #[tauri::command(async)]
 #[specta::specta]
-pub fn extension_problems(rt: tauri::State<'_, ExtensionRuntime>) -> Vec<ProblemDto> {
-    problems(&rt)
+pub fn extension_problems(
+    rt: tauri::State<'_, ExtensionRuntime>,
+    py: tauri::State<'_, crate::python_commands::PythonRuntime>,
+) -> Vec<ProblemDto> {
+    let mut list = problems(&rt);
+    // 失敗した Python ワーカー（環境の構築の失敗・無効・異常終了）も、拡張機能の問題として出す
+    list.extend(crate::python_commands::worker_problems(&py.manager().statuses()));
+    list
 }
 
 #[tauri::command(async)]

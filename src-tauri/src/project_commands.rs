@@ -79,6 +79,14 @@ impl ProjectState {
             .unwrap_or(false)
     }
 
+    /// 開いているプロジェクトのフォルダ（開いていなければ `None`）。
+    pub(crate) fn folder(&self) -> Option<PathBuf> {
+        match &*self.slot.lock().ok()? {
+            Slot::Open(store) => Some(store.folder().to_path_buf()),
+            _ => None,
+        }
+    }
+
     /// 見張りの世代を進めて、新しい世代を返す。古い世代の見張りは止まる。
     pub(crate) fn next_watch_generation(&self) -> u64 {
         self.watch_generation
@@ -491,6 +499,7 @@ pub fn project_open(
 ) -> Result<OpenResult, IpcError> {
     let result = open_project(&state, Path::new(&folder), create, hooks_for(&app))?;
     if matches!(result, OpenResult::Opened { .. }) {
+        crate::python_commands::project_changed(&app);
         apply_extension_media_rules(&app, &state);
         crate::asset_commands::start_auto_scan(&app);
     }
@@ -504,6 +513,7 @@ pub fn recovery_restore(
     state: tauri::State<'_, ProjectState>,
 ) -> Result<ProjectInfo, IpcError> {
     let info = restore_recovery(&state)?;
+    crate::python_commands::project_changed(&app);
     apply_extension_media_rules(&app, &state);
     crate::asset_commands::start_auto_scan(&app);
     Ok(info)
@@ -524,10 +534,13 @@ pub fn recovery_discard(
 #[tauri::command(async)]
 #[specta::specta]
 pub fn project_close(
+    app: tauri::AppHandle,
     state: tauri::State<'_, ProjectState>,
     action: Option<CloseChoice>,
 ) -> Result<(), IpcError> {
-    close_project(&state, action)
+    close_project(&state, action)?;
+    crate::python_commands::project_changed(&app);
+    Ok(())
 }
 
 #[tauri::command(async)]

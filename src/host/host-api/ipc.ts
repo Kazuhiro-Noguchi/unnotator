@@ -165,6 +165,28 @@ export interface HostIpc {
     relPath: string,
     data: number[],
   ): Promise<void>;
+  /**
+   * Python ワーカーへの要求（Rust の `ext_python_request`）。`paramsJson`・結果は JSON のテキスト。
+   * 失敗は `PythonError`（`code` は数。`protocol.ts` の `ErrorCodes`）で reject される。
+   */
+  pythonRequest(
+    extId: string,
+    method: string,
+    paramsJson: string,
+    requestKey: string,
+  ): Promise<string>;
+  /**
+   * Python ワーカーが書いたブロブを、範囲で読む（Rust の `ext_python_read_blob`）。
+   * 最後まで読む（`done`）と、ブロブは消える。
+   */
+  pythonReadBlob(
+    extId: string,
+    blobId: string,
+    offset: number,
+    length: number | null,
+  ): Promise<{ bytes: number[]; done: boolean }>;
+  /** Python 要求のキャンセル（Rust の `ext_python_cancel`）。終わった・存在しない鍵は、何もせず成功する。 */
+  pythonCancel(extId: string, requestKey: string): Promise<void>;
   log(extId: string, level: string, message: string): Promise<void>;
 }
 
@@ -206,6 +228,13 @@ export const realHostIpc: HostIpc = {
     commands.extProjectFileRead(extId, relPath),
   projectFileWrite: async (extId, relPath, data) => {
     await commands.extProjectFileWrite(extId, relPath, data);
+  },
+  pythonRequest: (extId, method, paramsJson, requestKey) =>
+    commands.extPythonRequest(extId, method, paramsJson, requestKey),
+  pythonReadBlob: (extId, blobId, offset, length) =>
+    commands.extPythonReadBlob(extId, blobId, offset, length),
+  pythonCancel: async (extId, requestKey) => {
+    await commands.extPythonCancel(extId, requestKey);
   },
   log: async (extId, level, message) => {
     await commands.extLog(extId, level, message);

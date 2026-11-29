@@ -19,6 +19,8 @@ export class HostApiError extends Error {
   constructor(
     readonly code: HostErrorCode,
     message: string,
+    /** 拡張機能の `UnnotatorError.details` になる（構造化複製できる値）。 */
+    readonly details?: unknown,
   ) {
     super(message);
     this.name = "HostApiError";

@@ -158,6 +158,11 @@
 			"export.writeFile": "fs.export",
 			"import.readFile": "fs.import"
 		},
+		workerMethods: {
+			"host/getAsset": "assets.read",
+			"host/queryAnnotations": "annotations.read",
+			"host/listLabels": "labels.read"
+		},
 		commands: {
 			"create_annotation": "annotations.write",
 			"update_annotation": "annotations.write",
@@ -189,6 +194,41 @@
 			"delete_asset": false
 		}
 	}.methods);
+	/** 枠の中で一意になる鍵（ホストが拡張機能 ID を前に付ける）。 */
+	function newRequestKey() {
+		return (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID().replace(/-/g, "") : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`).slice(0, 32).padEnd(8, "0");
+	}
+	function pythonRequest(deps, method, params, rawOptions) {
+		const { signal, onProgress } = typeof rawOptions === "object" && rawOptions !== null ? rawOptions : {};
+		if (signal?.aborted) return Promise.reject(Object.assign(/* @__PURE__ */ new Error("the request was aborted"), { code: "Cancelled" }));
+		const key = newRequestKey();
+		let progress;
+		if (typeof onProgress === "function") progress = deps.mirror.on("python.progress", (value) => {
+			const v = value;
+			if (v?.key !== key) return;
+			const out = {};
+			if (typeof v.fraction === "number") out.fraction = v.fraction;
+			if (typeof v.message === "string") out.message = v.message;
+			try {
+				onProgress(out);
+			} catch {}
+		});
+		const onAbort = () => {
+			deps.request("python.request", {
+				op: "cancel",
+				key
+			}).catch(() => {});
+		};
+		signal?.addEventListener("abort", onAbort, { once: true });
+		return deps.request("python.request", [
+			method,
+			params,
+			key
+		]).finally(() => {
+			progress?.dispose();
+			signal?.removeEventListener("abort", onAbort);
+		});
+	}
 	/** 写しから返す同期のメソッド。 */
 	function syncMethods(d) {
 		const { mirror } = d;
@@ -274,6 +314,7 @@
 				await deps.request(full, { op: "commit" });
 				return result;
 			};
+			else if (full === "python.request") target[name] = (method, params, opts) => pythonRequest(deps, method, params, opts);
 			else if (full === "i18n.locale") Object.defineProperty(target, "locale", {
 				get: () => deps.locale,
 				enumerable: true

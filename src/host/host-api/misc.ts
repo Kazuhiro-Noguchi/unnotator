@@ -4,7 +4,7 @@
 import type { Ctx, Handlers } from "./api-types";
 import { invalid, obj, optObj, optStr, positional, str } from "./convert";
 import type { StorageScopeDto } from "./ipc";
-import { HostApiError } from "./permissions";
+import { HostApiError, type HostErrorCode } from "./permissions";
 
 /** `ui.notify` の本文の長さの上限。 */
 export const MAX_NOTIFY_CHARS = 500;
@@ -18,6 +18,10 @@ export const MAX_STORAGE_VALUE_CHARS = 1024 * 1024;
 export const MAX_PROJECT_FILE_BYTES = 16 * 1024 * 1024;
 /** 1 つの拡張機能が持てるコンテキストのキーの数。 */
 export const MAX_CONTEXT_KEYS = 200;
+/** `python.request` のメソッド名の長さの上限。 */
+export const MAX_PYTHON_METHOD_CHARS = 200;
+/** `python.request` の params（JSON のテキスト）の大きさの上限（文字数）。 */
+export const MAX_PYTHON_PARAMS_CHARS = 16 * 1024 * 1024;
 
 type Kind =
   | "annotationTypes"
@@ -39,6 +43,107 @@ const DECLARED: Record<
 };
 
 const SCREEN_REGISTERS = new Set(["editors", "previewers", "views"]);
+
+/** 鍵を持たない要求（古い呼び出し）に付ける連番。 */
+let pythonRequestCounter = 0;
+
+function nextPythonKey(extId: string): string {
+  pythonRequestCounter += 1;
+  return `${extId}#h${pythonRequestCounter}`;
+}
+
+/** 枠が付けた鍵を、拡張機能 ID つきの鍵にする（英数・`_`・`-` の 1〜64 文字。`#` は拡張機能 ID との区切り）。 */
+function pythonKey(extId: string, key: unknown): string {
+  if (typeof key !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(key))
+    throw invalid("key is not a valid python request key");
+  return `${extId}#${key}`;
+}
+
+function pythonMethod(v: unknown): string {
+  const text = str(v, "method");
+  if (
+    text.length === 0 ||
+    text.length > MAX_PYTHON_METHOD_CHARS ||
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: 制御文字を弾くため
+    /[\u0000-\u001f\u007f]/.test(text)
+  )
+    throw invalid("method is not a valid python method name");
+  return text;
+}
+
+/** params を JSON のテキストにする（循環・BigInt・大きすぎるものは拒否）。省くと null。 */
+function pythonParams(v: unknown): string {
+  let json: string | undefined;
+  try {
+    json = JSON.stringify(v === undefined ? null : v);
+  } catch {
+    throw invalid("params must be JSON");
+  }
+  if (json === undefined) throw invalid("params must be JSON");
+  if (json.length > MAX_PYTHON_PARAMS_CHARS)
+    throw invalid("params is too large");
+  return json;
+}
+
+/** コアが発行したブロブの ID（`blob_` と 16 桁の 16 進数）。ワーカーが書いた名前は、枠へは出ない。 */
+function pythonBlobId(v: unknown): string {
+  if (typeof v !== "string" || !/^blob_[0-9a-f]{16}$/.test(v))
+    throw invalid("blobId is not a valid blob id");
+  return v;
+}
+
+/** ワーカーのエラーのコード（`protocol.ts` の `ErrorCodes`）→ 拡張機能のエラーの名前。 */
+function pythonErrorName(code: number): HostErrorCode {
+  switch (code) {
+    case -33004:
+      return "PermissionDenied";
+    case -33002:
+      return "WorkerCrashed";
+    case -33003:
+      return "Timeout";
+    case -32800:
+      return "Cancelled";
+    case -33001:
+      return "PythonUnavailable";
+    case -32601:
+      return "NotFound";
+    case -32602:
+      return "ValidationFailed";
+    default:
+      // -32603 と、拡張機能が定義するコード（-33100 以下）。コードと詳細は `details` に残す
+      return "Internal";
+  }
+}
+
+/** Rust の `PythonError`（`code` は数）を、拡張機能に返すエラーにする。それ以外は、そのまま投げ直す。 */
+function pythonHostError(error: unknown): unknown {
+  if (typeof error !== "object" || error === null) return error;
+  const { code, message, data_json } = error as {
+    code?: unknown;
+    message?: unknown;
+    data_json?: unknown;
+  };
+  if (typeof code !== "number") return error;
+  let data: unknown;
+  if (typeof data_json === "string") {
+    try {
+      data = JSON.parse(data_json);
+    } catch {
+      data = undefined;
+    }
+  }
+  // ブロブの「見つからない」は、-32602 に reason で載ってくる（持ち主でない・読み済み・期限切れを区別しない）
+  const notFound =
+    code === -32602 &&
+    typeof data === "object" &&
+    data !== null &&
+    (data as { reason?: unknown }).reason === "not_found";
+  return new HostApiError(
+    notFound ? "NotFound" : pythonErrorName(code),
+    typeof message === "string" ? message : "python error",
+    { code, ...(data === undefined ? {} : { data }) },
+  );
+}
 
 function clip(text: string, max: number): string {
   return text.length > max ? text.slice(0, max) : text;
@@ -310,17 +415,62 @@ export function createMiscHandlers(): Handlers {
       return null;
     },
 
-    "python.request": async () => {
-      throw new HostApiError(
-        "PythonUnavailable",
-        "the python worker is not available",
-      );
+    "python.request": async (ctx, a) => {
+      // 枠からは 2 通り: 要求（`[method, params, key]`）と、キャンセル（`{ op: "cancel", key }`）。
+      // 関数（`signal`・`onProgress`）は枠の外へ渡せないので、枠が鍵で対応づける。
+      if (!Array.isArray(a)) {
+        const op = obj(a, "args");
+        if (op.op !== "cancel")
+          throw invalid("unknown python.request operation");
+        await ctx.ipc.pythonCancel(ctx.extId, pythonKey(ctx.extId, op.key));
+        return null;
+      }
+      const [method, params, key] = positional(a);
+      const name = pythonMethod(method);
+      const json = pythonParams(params);
+      const requestKey =
+        key === undefined
+          ? nextPythonKey(ctx.extId)
+          : pythonKey(ctx.extId, key);
+      try {
+        const text = await ctx.ipc.pythonRequest(
+          ctx.extId,
+          name,
+          json,
+          requestKey,
+        );
+        return JSON.parse(text) as unknown;
+      } catch (error) {
+        throw pythonHostError(error);
+      }
     },
-    "python.readBlob": async () => {
-      throw new HostApiError(
-        "PythonUnavailable",
-        "the python worker is not available",
-      );
+    "python.readBlob": async (ctx, a) => {
+      const [id] = positional(a);
+      const blobId = pythonBlobId(id);
+      const parts: Uint8Array[] = [];
+      let total = 0;
+      for (;;) {
+        let chunk: { bytes: number[]; done: boolean };
+        try {
+          chunk = await ctx.ipc.pythonReadBlob(ctx.extId, blobId, total, null);
+        } catch (error) {
+          throw pythonHostError(error);
+        }
+        const bytes = Uint8Array.from(chunk.bytes);
+        parts.push(bytes);
+        total += bytes.length;
+        // 空の区間で終わらないものは、ワーカー管理の不具合（止まらなくなるのを防ぐ）
+        if (chunk.done) break;
+        if (bytes.length === 0)
+          throw new HostApiError("Internal", "blob read made no progress");
+      }
+      const out = new Uint8Array(total);
+      let at = 0;
+      for (const part of parts) {
+        out.set(part, at);
+        at += part.length;
+      }
+      return out.buffer;
     },
   };
 

@@ -41,6 +41,62 @@ type Anything = Record<string, unknown>;
 
 const methodNames = Object.keys(permissions.methods);
 
+interface PythonOptions {
+  signal?: AbortSignal;
+  onProgress?: (p: { fraction?: number; message?: string }) => void;
+}
+
+/** 枠の中で一意になる鍵（ホストが拡張機能 ID を前に付ける）。 */
+function newRequestKey(): string {
+  const random =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID().replace(/-/g, "")
+      : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+  return random.slice(0, 32).padEnd(8, "0");
+}
+
+function pythonRequest(
+  deps: HostProxyDeps,
+  method: unknown,
+  params: unknown,
+  rawOptions: unknown,
+): Promise<unknown> {
+  const opts = (
+    typeof rawOptions === "object" && rawOptions !== null ? rawOptions : {}
+  ) as PythonOptions;
+  const { signal, onProgress } = opts;
+  if (signal?.aborted)
+    return Promise.reject(
+      Object.assign(new Error("the request was aborted"), {
+        code: "Cancelled",
+      }),
+    );
+  const key = newRequestKey();
+  let progress: { dispose(): void } | undefined;
+  if (typeof onProgress === "function") {
+    progress = deps.mirror.on("python.progress", (value) => {
+      const v = value as { key?: unknown; fraction?: number; message?: string };
+      if (v?.key !== key) return;
+      const out: { fraction?: number; message?: string } = {};
+      if (typeof v.fraction === "number") out.fraction = v.fraction;
+      if (typeof v.message === "string") out.message = v.message;
+      try {
+        onProgress(out);
+      } catch {
+        // 購読者の例外は、要求に影響させない。
+      }
+    });
+  }
+  const onAbort = () => {
+    void deps.request("python.request", { op: "cancel", key }).catch(() => {});
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+  return deps.request("python.request", [method, params, key]).finally(() => {
+    progress?.dispose();
+    signal?.removeEventListener("abort", onAbort);
+  });
+}
+
 /** 写しから返す同期のメソッド。 */
 function syncMethods(
   d: HostProxyDeps,
@@ -147,6 +203,11 @@ export function createHost(deps: HostProxyDeps): {
         await deps.request(full, { op: "commit" });
         return result;
       };
+    } else if (full === "python.request") {
+      // 関数（`signal`・`onProgress`）は枠の外へ渡せない。要求に鍵を付け、鍵つきのキャンセルを送り、
+      // 進捗は、ホストが押し込む写しのイベント（`python.progress`）から、同じ鍵のものだけを受ける。
+      target[name] = (method: unknown, params: unknown, opts: unknown) =>
+        pythonRequest(deps, method, params, opts);
     } else if (full === "i18n.locale") {
       Object.defineProperty(target, "locale", {
         get: () => deps.locale,

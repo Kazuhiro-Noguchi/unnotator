@@ -227,6 +227,9 @@ function bindState(): void {
   void events.projectChanged
     .listen((event) => hostApp.changes.publish(event.payload))
     .catch(() => {});
+  void events.pythonProgressEvent
+    .listen((event) => hostApp.pythonProgress.publish(event.payload))
+    .catch(() => {});
   void events.permissionsChanged
     .listen((event) => hostApp.gate.forget(event.payload.id))
     .catch(() => {});

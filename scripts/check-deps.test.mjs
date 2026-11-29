@@ -19,7 +19,12 @@ function pkg(
     id: name,
     name,
     manifest_path: manifestPath,
-    dependencies: deps.map((d) => ({ name: d, req: "*" })),
+    // 文字列は名前だけ。`{ name, target }` は、ターゲット別の依存（`cfg(...)` の文字列）。
+    dependencies: deps.map((d) =>
+      typeof d === "string"
+        ? { name: d, req: "*", target: null }
+        : { req: "*", target: null, ...d },
+    ),
   };
 }
 
@@ -226,5 +231,57 @@ describe("checkFrameRuntimeSource", () => {
     expect(checkFrameRuntimeSource(file, 'import { x } from "./b";')).toEqual(
       [],
     );
+  });
+});
+
+describe("checkMetadata（010: Python ワーカー）", () => {
+  const withWorker = (deps) => [
+    pkg("unnotator-core"),
+    pkg("unnotator-extensions", ["unnotator-core"]),
+    pkg("unnotator-worker", [
+      "unnotator-core",
+      "unnotator-extensions",
+      ...deps,
+    ]),
+    pkg("tokio"),
+    pkg("libc"),
+    pkg("windows-sys"),
+  ];
+  const members = [
+    "unnotator-core",
+    "unnotator-extensions",
+    "unnotator-worker",
+  ];
+  const run = (deps) => checkMetadata(metadata(withWorker(deps), members));
+
+  it("libc・windows-sys がターゲット別なら問題なし", () => {
+    expect(
+      run([
+        { name: "libc", target: "cfg(unix)" },
+        { name: "windows-sys", target: "cfg(windows)" },
+      ]),
+    ).toEqual([]);
+  });
+
+  it("libc・windows-sys がすべてのターゲットに入る書き方は報告する", () => {
+    const problems = run(["libc", "windows-sys"]);
+    expect(problems).toHaveLength(2);
+    expect(problems.join("\n")).toContain("libc");
+    expect(problems.join("\n")).toContain("windows-sys");
+    expect(problems.join("\n")).toContain("ターゲット別");
+  });
+
+  it("非同期の実行基盤（tokio など）を直接の依存にすると報告する", () => {
+    for (const name of ["tokio", "async-std", "smol"]) {
+      const problems = checkMetadata(
+        metadata([...withWorker([name]), pkg(name)], members),
+      );
+      expect(problems.join("\n")).toContain(name);
+    }
+  });
+
+  it("ワーカー以外の crate は、この規則の対象ではない", () => {
+    const members = [pkg("unnotator-core", ["tokio"]), pkg("tokio")];
+    expect(checkMetadata(metadata(members, ["unnotator-core"]))).toEqual([]);
   });
 });

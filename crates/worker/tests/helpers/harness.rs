@@ -94,7 +94,7 @@ impl Default for Options {
             worker_config: json!({}),
             section: json!({"runner": "system", "module": "echo_worker"}),
             tuning: Tuning::default(),
-            bridge: FakeBridge::allowing(&["assets.read", "annotations.read", "labels.read"]),
+            bridge: FakeBridge::allowing(&["project.read"]),
             search: None,
         }
     }

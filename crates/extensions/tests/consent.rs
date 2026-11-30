@@ -45,39 +45,39 @@ fn verdict(store: &ConsentStore, e: &ExtensionEntry, p: &str) -> PermissionVerdi
 fn undeclared_is_denied_and_declared_needs_consent_until_granted() {
     let tmp = TempDir::new();
     let mut store = ConsentStore::open(&file(&tmp));
-    let e = entry("1.0.0", &["assets.read", "annotations.write"]);
+    let e = entry("1.0.0", &["project.read", "project.write"]);
     assert_eq!(
-        verdict(&store, &e, "labels.write"),
+        verdict(&store, &e, "fs.export"),
         PermissionVerdict::Denied
     );
     assert_eq!(
-        verdict(&store, &e, "assets.read"),
+        verdict(&store, &e, "project.read"),
         PermissionVerdict::NeedsConsent { warning: false }
     );
-    store.grant(&e, &["assets.read".to_owned()]).unwrap();
+    store.grant(&e, &["project.read".to_owned()]).unwrap();
     assert_eq!(
-        verdict(&store, &e, "assets.read"),
+        verdict(&store, &e, "project.read"),
         PermissionVerdict::Allowed
     );
     assert_eq!(
-        verdict(&store, &e, "annotations.write"),
+        verdict(&store, &e, "project.write"),
         PermissionVerdict::NeedsConsent { warning: false }
     );
     let pending = store.pending(&e);
     assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].permission, "annotations.write");
+    assert_eq!(pending[0].permission, "project.write");
 }
 
 #[test]
 fn consent_survives_a_restart() {
     let tmp = TempDir::new();
-    let e = entry("1.0.0", &["assets.read"]);
+    let e = entry("1.0.0", &["project.read"]);
     ConsentStore::open(&file(&tmp))
-        .grant(&e, &["assets.read".to_owned()])
+        .grant(&e, &["project.read".to_owned()])
         .unwrap();
     let again = ConsentStore::open(&file(&tmp));
     assert_eq!(
-        verdict(&again, &e, "assets.read"),
+        verdict(&again, &e, "project.read"),
         PermissionVerdict::Allowed
     );
 }
@@ -86,32 +86,32 @@ fn consent_survives_a_restart() {
 fn an_update_keeps_consent_and_asks_only_about_new_permissions() {
     let tmp = TempDir::new();
     let mut store = ConsentStore::open(&file(&tmp));
-    let v1 = entry("1.0.0", &["assets.read", "labels.read"]);
+    let v1 = entry("1.0.0", &["project.read", "fs.export"]);
     store
-        .grant(&v1, &["assets.read".to_owned(), "labels.read".to_owned()])
+        .grant(&v1, &["project.read".to_owned(), "fs.export".to_owned()])
         .unwrap();
 
-    let same = entry("1.1.0", &["assets.read", "labels.read"]);
+    let same = entry("1.1.0", &["project.read", "fs.export"]);
     assert!(
         store.pending(&same).is_empty(),
         "変わらない更新は聞き直さない"
     );
     assert_eq!(
-        verdict(&store, &same, "labels.read"),
+        verdict(&store, &same, "fs.export"),
         PermissionVerdict::Allowed
     );
 
-    let more = entry("2.0.0", &["assets.read", "annotations.write"]);
+    let more = entry("2.0.0", &["project.read", "project.write"]);
     assert_eq!(
-        verdict(&store, &more, "assets.read"),
+        verdict(&store, &more, "project.read"),
         PermissionVerdict::Allowed
     );
     assert_eq!(
-        verdict(&store, &more, "annotations.write"),
+        verdict(&store, &more, "project.write"),
         PermissionVerdict::NeedsConsent { warning: false }
     );
     assert_eq!(
-        verdict(&store, &more, "labels.read"),
+        verdict(&store, &more, "fs.export"),
         PermissionVerdict::Denied,
         "宣言から外れたものは許可されない"
     );
@@ -136,7 +136,7 @@ fn network_needs_a_warned_consent() {
 fn undeclared_permissions_cannot_be_granted() {
     let tmp = TempDir::new();
     let mut store = ConsentStore::open(&file(&tmp));
-    let e = entry("1.0.0", &["assets.read"]);
+    let e = entry("1.0.0", &["project.read"]);
     assert!(store.grant(&e, &["network".to_owned()]).is_err());
     assert_eq!(verdict(&store, &e, "network"), PermissionVerdict::Denied);
 }
@@ -145,30 +145,30 @@ fn undeclared_permissions_cannot_be_granted() {
 fn revoke_and_forget_remove_consent() {
     let tmp = TempDir::new();
     let mut store = ConsentStore::open(&file(&tmp));
-    let e = entry("1.0.0", &["assets.read", "labels.read"]);
+    let e = entry("1.0.0", &["project.read", "fs.export"]);
     store
-        .grant(&e, &["assets.read".to_owned(), "labels.read".to_owned()])
+        .grant(&e, &["project.read".to_owned(), "fs.export".to_owned()])
         .unwrap();
     store
-        .revoke("com.example.text", "1.0.0", &["labels.read".to_owned()])
+        .revoke("com.example.text", "1.0.0", &["fs.export".to_owned()])
         .unwrap();
     assert_eq!(
-        verdict(&store, &e, "assets.read"),
+        verdict(&store, &e, "project.read"),
         PermissionVerdict::Allowed
     );
     assert_eq!(
-        verdict(&store, &e, "labels.read"),
+        verdict(&store, &e, "fs.export"),
         PermissionVerdict::NeedsConsent { warning: false }
     );
     store.forget("com.example.text").unwrap();
     assert_eq!(
-        verdict(&store, &e, "assets.read"),
+        verdict(&store, &e, "project.read"),
         PermissionVerdict::NeedsConsent { warning: false }
     );
     // 再導入しても、古い同意は戻らない
     let reopened = ConsentStore::open(&file(&tmp));
     assert_eq!(
-        verdict(&reopened, &e, "assets.read"),
+        verdict(&reopened, &e, "project.read"),
         PermissionVerdict::NeedsConsent { warning: false }
     );
 }
@@ -178,9 +178,9 @@ fn a_corrupt_file_is_set_aside_and_everything_is_asked_again() {
     let tmp = TempDir::new();
     std::fs::write(file(&tmp), "{ broken").unwrap();
     let store = ConsentStore::open(&file(&tmp));
-    let e = entry("1.0.0", &["assets.read"]);
+    let e = entry("1.0.0", &["project.read"]);
     assert_eq!(
-        verdict(&store, &e, "assets.read"),
+        verdict(&store, &e, "project.read"),
         PermissionVerdict::NeedsConsent { warning: false }
     );
     let moved = std::fs::read_dir(tmp.data_dir())
@@ -199,16 +199,16 @@ fn a_corrupt_file_is_set_aside_and_everything_is_asked_again() {
 fn an_interrupted_write_keeps_the_old_consent() {
     let tmp = TempDir::new();
     let mut store = ConsentStore::open(&file(&tmp));
-    let e = entry("1.0.0", &["assets.read", "labels.read"]);
-    store.grant(&e, &["assets.read".to_owned()]).unwrap();
-    let _ = store.grant_with_stop(&e, &["labels.read".to_owned()], Some(WriteStage::AfterSync));
+    let e = entry("1.0.0", &["project.read", "fs.export"]);
+    store.grant(&e, &["project.read".to_owned()]).unwrap();
+    let _ = store.grant_with_stop(&e, &["fs.export".to_owned()], Some(WriteStage::AfterSync));
     let again = ConsentStore::open(&file(&tmp));
     assert_eq!(
-        verdict(&again, &e, "assets.read"),
+        verdict(&again, &e, "project.read"),
         PermissionVerdict::Allowed
     );
     assert_eq!(
-        verdict(&again, &e, "labels.read"),
+        verdict(&again, &e, "fs.export"),
         PermissionVerdict::NeedsConsent { warning: false }
     );
 }

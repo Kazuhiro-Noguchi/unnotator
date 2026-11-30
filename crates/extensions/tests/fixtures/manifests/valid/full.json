@@ -13,7 +13,7 @@
     "onMediaType:text",
     "onCommand:com.example.text/hello"
   ],
-  "permissions": ["assets.read", "annotations.read", "annotations.write"],
+  "permissions": ["project.read", "project.write"],
   "contributes": {
     "mediaTypes": [{ "id": "text", "title": "Text", "extensions": [".txt"] }],
     "commands": [{ "id": "hello", "title": "Hello" }]

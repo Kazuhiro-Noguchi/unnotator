@@ -105,7 +105,7 @@ fn a_permission_failure_wins_and_stops_the_expansion() {
     let mut seen = 0;
     let error = expand_assets(params, &mut |_: &GetAssetParams| {
         seen += 1;
-        Err(BridgeError::PermissionDenied("assets.read".into()))
+        Err(BridgeError::PermissionDenied("project.read".into()))
     })
     .unwrap_err();
     assert_eq!(error.code, PERMISSION_DENIED);

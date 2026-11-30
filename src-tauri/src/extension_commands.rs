@@ -15,13 +15,20 @@ use unnotator_extensions::ExtensionError;
 use unnotator_extensions::consent::{ConsentStore, PermissionVerdict};
 use unnotator_extensions::devmode::{DevWatcher, load_active_folders};
 use unnotator_extensions::gate::{self, GateError};
-use unnotator_extensions::package::{InstallOutcome, install_package};
+use unnotator_extensions::output::{Coalescer, Gate, MAX_LINE_CHARS, OutputBuffer, now_ms};
+use unnotator_extensions::package::{
+    InspectContext, InspectError, InspectErrorKind, InstallOutcome, PackageSummary,
+    inspect_package, install_package,
+};
 use unnotator_extensions::paths::AppPaths;
+use unnotator_extensions::publisher::normalize_publisher;
 use unnotator_extensions::registry::{
     ExtensionEntry, ExtensionStatus, Origin, Problem, Registry, RegistryInput,
 };
 use unnotator_extensions::state::ExtensionsState;
 use unnotator_extensions::store::{cleanup_staging, remove_extension, scan_installed};
+
+use unnotator_worker::env::remove::remove_env;
 
 use crate::asset_commands::set_rules;
 use crate::project_commands::{IpcError, ProjectState};
@@ -44,6 +51,31 @@ impl From<ExtensionError> for IpcError {
             code: code.to_owned(),
             message: error.to_string(),
         }
+    }
+}
+
+/// 導入・検査の失敗を、利用者向けの分類にする。`IpcError` は `code` と `message` だけなので、
+/// `message` は JSON のテキスト（`{ "message": 説明, ...分類ごとの詳細 }`）にする。画面が、日英の文言にする。
+fn classified(code: &str, message: &str, detail: Option<&serde_json::Value>) -> IpcError {
+    let mut body = serde_json::Map::new();
+    body.insert(
+        "message".to_owned(),
+        serde_json::Value::String(message.to_owned()),
+    );
+    if let Some(serde_json::Value::Object(map)) = detail {
+        for (k, v) in map {
+            body.insert(k.clone(), v.clone());
+        }
+    }
+    IpcError {
+        code: code.to_owned(),
+        message: serde_json::Value::Object(body).to_string(),
+    }
+}
+
+impl From<InspectError> for IpcError {
+    fn from(error: InspectError) -> Self {
+        classified(error.kind.as_str(), &error.message, error.detail.as_ref())
     }
 }
 
@@ -288,7 +320,7 @@ pub fn ext_asset_read(
     ext_asset_bytes(&rt, &project, &ext_id, &asset_id, offset, length)
 }
 
-/// アセットの実体の範囲（`assets.read`）。先に権限の門を通す。
+/// アセットの実体の範囲（`project.read`）。先に権限の門を通す。
 pub fn ext_asset_bytes(
     rt: &ExtensionRuntime,
     project: &ProjectState,
@@ -510,24 +542,100 @@ pub fn ext_project_file_write(
     ext_project_file_put(&rt, &project, &ext_id, &rel_path, &data)
 }
 
-/// `host.log`。拡張機能 ID つきで `tracing` に記録する。長さは呼び出し側（本体）が制限済みだが、ここでも切る。
-#[tauri::command(async)]
-#[specta::specta]
-pub fn ext_log(
-    rt: tauri::State<'_, ExtensionRuntime>,
-    ext_id: String,
-    level: String,
-    message: String,
-) -> Result<(), IpcError> {
-    ext_check_method(&rt, &ext_id, "log")?;
-    let message: String = message.chars().take(2000).collect();
-    match level.as_str() {
+/// `host.log`。拡張機能 ID つきで `tracing` に記録し、出力のバッファにも積む。
+/// 返す値は、`ExtensionOutputEvent` の扱い（同じ拡張機能は 100 ms に 1 回。窓の中の書き込みは、窓の終わりに 1 回通知する）。`now_ms` は注入できる。
+pub fn ext_log_record(
+    rt: &ExtensionRuntime,
+    ext_id: &str,
+    level: &str,
+    message: &str,
+    now_ms: u64,
+) -> Result<Gate, IpcError> {
+    ext_check_method(rt, ext_id, "log")?;
+    let message: String = message.chars().take(MAX_LINE_CHARS).collect();
+    match level {
         "debug" => tracing::debug!(extension = %ext_id, "{message}"),
         "warn" => tracing::warn!(extension = %ext_id, "{message}"),
         "error" => tracing::error!(extension = %ext_id, "{message}"),
         _ => tracing::info!(extension = %ext_id, "{message}"),
     }
+    rt.output.push_at(ext_id, now_ms, level, &message);
+    Ok(rt.output_gate.gate(ext_id, now_ms))
+}
+
+/// 出力の末尾（古い順）。`max_lines` が無ければ全部。
+pub fn ext_output_lines(
+    rt: &ExtensionRuntime,
+    ext_id: &str,
+    max_lines: Option<u32>,
+) -> Vec<OutputLineDto> {
+    let max = max_lines.map_or(usize::MAX, |n| n as usize);
+    rt.output
+        .tail(ext_id, max)
+        .into_iter()
+        .map(|l| OutputLineDto {
+            at_ms: l.at_ms as f64,
+            level: l.level,
+            text: l.text,
+        })
+        .collect()
+}
+
+/// 出力の 1 行。
+#[derive(Debug, Clone, Serialize, Type)]
+pub struct OutputLineDto {
+    pub at_ms: f64,
+    pub level: String,
+    pub text: String,
+}
+
+/// 拡張機能の出力が増えた（100 ms にまとめる）。
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+pub struct ExtensionOutputEvent {
+    pub ext_id: String,
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn ext_log(
+    app: tauri::AppHandle,
+    rt: tauri::State<'_, ExtensionRuntime>,
+    ext_id: String,
+    level: String,
+    message: String,
+) -> Result<(), IpcError> {
+    match ext_log_record(&rt, &ext_id, &level, &message, now_ms())? {
+        Gate::Now => emit_output(&app, ext_id),
+        Gate::Trailing { after_ms } => {
+            // バーストごとに短命のスレッドを 1 つ。窓が閉じたあとに、末尾の書き込みを 1 回通知する。
+            let handle = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(after_ms));
+                let rt = handle.state::<ExtensionRuntime>();
+                if rt.output_flush(&ext_id, now_ms()) {
+                    emit_output(&handle, ext_id);
+                }
+            });
+        }
+        Gate::Skip => {}
+    }
     Ok(())
+}
+
+fn emit_output(app: &tauri::AppHandle, ext_id: String) {
+    if let Err(error) = (ExtensionOutputEvent { ext_id }).emit(app) {
+        tracing::warn!(%error, "extension-output を送れなかった");
+    }
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn ext_output_tail(
+    rt: tauri::State<'_, ExtensionRuntime>,
+    ext_id: String,
+    max_lines: Option<u32>,
+) -> Vec<OutputLineDto> {
+    ext_output_lines(&rt, &ext_id, max_lines)
 }
 
 /// 拡張機能の状態（登録簿・利用者の状態・同意）。
@@ -536,6 +644,9 @@ pub struct ExtensionRuntime {
     registry: RwLock<Arc<Registry>>,
     state: Mutex<ExtensionsState>,
     consent: Mutex<ConsentStore>,
+    /// 拡張機能ごとの出力（メモリのみ）。
+    output: OutputBuffer,
+    output_gate: Coalescer,
     /// 開発中のフォルダの組が変わるたびに進む（見張りのスレッドが作り直す）。
     dev_generation: AtomicU64,
 }
@@ -560,10 +671,21 @@ impl ExtensionRuntime {
             registry: RwLock::new(Arc::new(Registry::default())),
             state: Mutex::new(state),
             consent: Mutex::new(consent),
+            output: OutputBuffer::new(),
+            output_gate: Coalescer::new(),
             dev_generation: AtomicU64::new(0),
         };
         let _ = runtime.rebuild(serve);
         runtime
+    }
+
+    pub fn output(&self) -> &OutputBuffer {
+        &self.output
+    }
+
+    /// 窓が閉じたあとの、末尾の通知が要るか（保留があれば真。一度だけ）。
+    pub fn output_flush(&self, ext_id: &str, now_ms: u64) -> bool {
+        self.output_gate.flush(ext_id, now_ms)
     }
 
     pub fn paths(&self) -> &AppPaths {
@@ -571,7 +693,9 @@ impl ExtensionRuntime {
     }
 
     /// 同意の保存（権限の確認用。Python ワーカーの起動の許可 `StartPermit` を作るときに使う）。
-    pub(crate) fn consent_guard(&self) -> Result<std::sync::MutexGuard<'_, ConsentStore>, IpcError> {
+    pub(crate) fn consent_guard(
+        &self,
+    ) -> Result<std::sync::MutexGuard<'_, ConsentStore>, IpcError> {
         self.consent.lock().map_err(lock_err)
     }
 
@@ -644,7 +768,13 @@ impl ExtensionRuntime {
         serve.set_ext_grants(grants);
     }
 
-    fn with_state<T>(
+    /// 利用者の状態の写し（読み取り用。`trust_commands` が使う）。
+    pub(crate) fn state_snapshot(&self) -> Result<ExtensionsState, IpcError> {
+        Ok(self.state.lock().map_err(lock_err)?.clone())
+    }
+
+    /// 状態を書き換えて保存する。保存に失敗したら、状態は変わらず、失敗を返す。
+    pub(crate) fn with_state<T>(
         &self,
         f: impl FnOnce(&mut ExtensionsState) -> Result<T, ExtensionError>,
     ) -> Result<T, IpcError> {
@@ -710,6 +840,31 @@ pub struct ExtensionEntryDto {
     pub display_name: Option<String>,
     pub installed_versions: Vec<String>,
     pub problems: Vec<ProblemDto>,
+    /// 発行元（解決済みの文字。マニフェストに無ければ `None`）。
+    pub publisher: Option<String>,
+    /// 説明（解決済みの文字）。
+    pub description: Option<String>,
+    /// アイコン（マニフェストの `icon`。拡張機能のフォルダの中の相対パス。無ければ `None`）。
+    /// 画面は `<img>` として読む（スクリプトは動かない）。読めなければ、画面が代わりの絵を出す。
+    pub icon: Option<String>,
+    /// 宣言した権限と、その強さ（一覧の 1 回の呼び出しで足りるようにする）。
+    pub declared_permissions: Vec<PermissionInfoDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct PermissionInfoDto {
+    pub permission: String,
+    /// `normal` / `network` / `code`（Rust の表 `strong_permissions()` が決める）
+    pub risk: String,
+}
+
+fn permission_info(permission: &str) -> PermissionInfoDto {
+    PermissionInfoDto {
+        permission: permission.to_owned(),
+        risk: unnotator_extensions::consent::risk(permission)
+            .as_str()
+            .to_owned(),
+    }
 }
 
 fn entry_dto(registry: &Registry, e: &ExtensionEntry, language: &str) -> ExtensionEntryDto {
@@ -749,7 +904,34 @@ fn entry_dto(registry: &Registry, e: &ExtensionEntry, language: &str) -> Extensi
             .filter(|p| p.extension_id == e.id)
             .map(ProblemDto::from)
             .collect(),
+        publisher: manifest_text(registry, e, "publisher", language),
+        description: manifest_text(registry, e, "description", language),
+        icon: e
+            .manifest
+            .raw
+            .get("icon")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned),
+        declared_permissions: e
+            .manifest
+            .permissions
+            .iter()
+            .map(|p| permission_info(p))
+            .collect(),
     }
+}
+
+fn manifest_text(
+    registry: &Registry,
+    e: &ExtensionEntry,
+    key: &str,
+    language: &str,
+) -> Option<String> {
+    e.manifest
+        .raw
+        .get(key)
+        .and_then(serde_json::Value::as_str)
+        .map(|t| registry.text(&e.id, t, language))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -763,11 +945,15 @@ pub struct ExtensionDetailDto {
 pub struct PendingPermissionDto {
     pub permission: String,
     pub warning: bool,
+    /// `normal` / `network` / `code`
+    pub risk: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct PermissionStateDto {
     pub declared: Vec<String>,
+    /// `declared` と同じ順で、各権限の強さ。
+    pub declared_risks: Vec<PermissionInfoDto>,
     pub pending: Vec<PendingPermissionDto>,
 }
 
@@ -782,6 +968,89 @@ pub struct PermissionVerdictDto {
 pub struct DevModeDto {
     pub enabled: bool,
     pub folders: Vec<String>,
+}
+
+/// 権限の強さ（`PermissionRisk`。見た目の区別は、この値だけで決める）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum PermissionRiskDto {
+    Normal,
+    Network,
+    Code,
+}
+
+impl From<unnotator_extensions::consent::PermissionRisk> for PermissionRiskDto {
+    fn from(risk: unnotator_extensions::consent::PermissionRisk) -> Self {
+        use unnotator_extensions::consent::PermissionRisk as R;
+        match risk {
+            R::Normal => Self::Normal,
+            R::Network => Self::Network,
+            R::Code => Self::Code,
+        }
+    }
+}
+
+/// 導入前の検査で見える権限の 1 件。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct InspectedPermissionDto {
+    pub permission: String,
+    pub risk: PermissionRiskDto,
+    /// 導入済みの同じ ID の、現在の同意（なければ偽）。
+    pub granted: bool,
+}
+
+/// `extension_inspect` の結果（`data-model.md` の `PackageSummary`。導入しない）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct PackageSummaryDto {
+    pub id: String,
+    pub version: String,
+    pub display_name: Option<String>,
+    pub description: Option<String>,
+    pub publisher: Option<String>,
+    pub publisher_known: bool,
+    pub permissions: Vec<InspectedPermissionDto>,
+    pub installed_versions: Vec<String>,
+    pub already_installed: bool,
+    /// 導入すると保留になる権限の名前（強さは `permissions` に）。
+    pub new_permissions: Vec<String>,
+    pub declaration_digest: String,
+}
+
+impl From<PackageSummary> for PackageSummaryDto {
+    fn from(s: PackageSummary) -> Self {
+        Self {
+            id: s.id,
+            version: s.version,
+            display_name: s.display_name,
+            description: s.description,
+            publisher: s.publisher,
+            publisher_known: s.publisher_known,
+            permissions: s
+                .permissions
+                .into_iter()
+                .map(|p| InspectedPermissionDto {
+                    permission: p.permission,
+                    risk: p.risk.into(),
+                    granted: p.granted,
+                })
+                .collect(),
+            installed_versions: s.installed_versions,
+            already_installed: s.already_installed,
+            new_permissions: s
+                .new_permissions
+                .into_iter()
+                .map(|p| p.permission)
+                .collect(),
+            declaration_digest: s.declaration_digest,
+        }
+    }
+}
+
+/// `extension_set_enabled` の結果。
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct SetEnabledOutcomeDto {
+    /// 無効にしたとき、Python 環境をすべて消せたか（有効にしたときは常に偽）。
+    pub env_removed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -834,13 +1103,140 @@ fn find_entry(registry: &Registry, id: &str) -> Result<ExtensionEntry, IpcError>
         .ok_or_else(|| ExtensionError::NotFound(id.to_owned()).into())
 }
 
+/// 導入前の検査（読み取り専用。ディスクに書かない）。
+pub fn inspect(
+    rt: &ExtensionRuntime,
+    language: &str,
+    path: &str,
+) -> Result<PackageSummaryDto, IpcError> {
+    let known = rt
+        .state
+        .lock()
+        .map_err(lock_err)?
+        .known_publishers()
+        .to_vec();
+    let consent = rt.consent.lock().map_err(lock_err)?;
+    let summary = inspect_package(
+        &InspectContext {
+            paths: rt.paths(),
+            consent: &consent,
+            known_publishers: &known,
+            language,
+        },
+        std::path::Path::new(path),
+    )?;
+    Ok(summary.into())
+}
+
+/// 検査から導入までの差し替えを防ぐため、選ばれたファイルを 1 回だけ作業フォルダへ写し、
+/// 検査も導入も、その写しのバイト列に対して行う。消えるときに写しも消す。
+struct PackageCopy {
+    file: PathBuf,
+    /// 写しのために作った（空になれば消す）フォルダ。深いほうが先。
+    created: Vec<PathBuf>,
+}
+
+impl PackageCopy {
+    fn make(paths: &AppPaths, source: &std::path::Path) -> Result<Self, std::io::Error> {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let mut reader = std::fs::File::open(source)?;
+        let staging = paths.staging_dir();
+        let created: Vec<PathBuf> = staging
+            .ancestors()
+            .take(2)
+            .filter(|dir| !dir.exists())
+            .map(std::path::Path::to_path_buf)
+            .collect();
+        std::fs::create_dir_all(&staging)?;
+        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let file = staging.join(format!("pkg-{}-{n}.unnoplugin", std::process::id()));
+        let this = Self { file, created };
+        // 失敗しても `this` が落ちるときに、写しの残りを消す
+        let mut writer = std::fs::File::create(&this.file)?;
+        std::io::copy(&mut reader, &mut writer)?;
+        Ok(this)
+    }
+}
+
+impl Drop for PackageCopy {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.file);
+        for dir in &self.created {
+            // 空のときだけ消える
+            let _ = std::fs::remove_dir(dir);
+        }
+    }
+}
+
+/// 導入する。パッケージを読み直して、検査したときの宣言（`expected_digest`）と一致しなければ拒む。
+/// 発行元が未知（書かれていないものを含む）で `confirmed_publisher` が偽なら、何も導入せず拒む。
+/// 成功したら発行元を記録して保存する（保存できなければ、導入を取り消して失敗にする）。
+/// 権限の同意は記録しない。
 pub fn install(
     rt: &ExtensionRuntime,
     serve: &ServeState,
     project: &ProjectState,
     path: &str,
+    expected_digest: &str,
+    confirmed_publisher: bool,
 ) -> Result<InstallOutcomeDto, IpcError> {
-    let outcome = install_package(rt.paths(), std::path::Path::new(path))?;
+    let copy = PackageCopy::make(rt.paths(), std::path::Path::new(path)).map_err(|e| {
+        classified(
+            InspectErrorKind::IoFailed.as_str(),
+            &format!("開けません: {e}"),
+            None,
+        )
+    })?;
+    let summary = {
+        let known = rt
+            .state
+            .lock()
+            .map_err(lock_err)?
+            .known_publishers()
+            .to_vec();
+        let consent = rt.consent.lock().map_err(lock_err)?;
+        inspect_package(
+            &InspectContext {
+                paths: rt.paths(),
+                consent: &consent,
+                known_publishers: &known,
+                language: "en",
+            },
+            &copy.file,
+        )?
+    };
+    if summary.declaration_digest != expected_digest {
+        return Err(classified(
+            "changed_since_inspect",
+            "the package changed after it was inspected",
+            None,
+        ));
+    }
+    if !summary.publisher_known && !confirmed_publisher {
+        return Err(classified(
+            "publisher_unconfirmed",
+            "the publisher has not been confirmed",
+            None,
+        ));
+    }
+    let outcome = install_package(rt.paths(), &copy.file).map_err(|e| {
+        let kind = match e {
+            ExtensionError::Package(_) => InspectErrorKind::InvalidPackage,
+            _ => InspectErrorKind::IoFailed,
+        };
+        classified(kind.as_str(), &e.to_string(), None)
+    })?;
+    if let InstallOutcome::Installed { id, version } = &outcome
+        && let Some(publisher) = normalize_publisher(summary.publisher.as_deref())
+        && let Err(error) = rt.with_state(|s| s.add_publisher(&publisher))
+    {
+        // 「確認した」と見せて保存されていない状態を作らない。導入も取り消す
+        if let Err(undo) = remove_extension(rt.paths(), id, Some(version)) {
+            tracing::warn!(%undo, id, version, "発行元を保存できず、導入も取り消せなかった");
+        }
+        let _ = refresh(rt, serve, project);
+        return Err(error);
+    }
     refresh(rt, serve, project)?;
     Ok(match outcome {
         InstallOutcome::Installed { id, version } => InstallOutcomeDto {
@@ -856,16 +1252,47 @@ pub fn install(
     })
 }
 
+/// `id` の導入済みの版すべてについて、Python 環境を消す。1 つでも失敗すれば偽（残りは続ける）。
+fn remove_envs(rt: &ExtensionRuntime, id: &str, versions: &[String]) -> bool {
+    let mut all = true;
+    for version in versions {
+        if let Err(error) = remove_env(rt.paths(), id, version) {
+            tracing::warn!(%error, id, version, "Python の環境を削除できなかった");
+            all = false;
+        }
+    }
+    all
+}
+
+/// 拡張機能（または 1 つの版）を消す。`remove_python_env` が真なら、先にワーカーを止めて、環境も消す。
+/// 環境の削除の失敗は、削除そのものを失敗にしない（警告のみ。環境は再作成できる）。
+/// 触れるのは、拡張機能の本体・環境・（全部削除のとき）同意の記録だけ。
 pub fn remove(
     rt: &ExtensionRuntime,
     serve: &ServeState,
     project: &ProjectState,
     id: &str,
     version: Option<&str>,
+    remove_python_env: bool,
+    stop_worker: &dyn Fn(&str),
 ) -> Result<(), IpcError> {
+    let versions: Vec<String> = match version {
+        Some(v) => vec![v.to_owned()],
+        None => rt
+            .registry()
+            .entry(id)
+            .map(|e| e.installed_versions.clone())
+            .unwrap_or_default(),
+    };
     remove_extension(rt.paths(), id, version)?;
     if version.is_none() {
         rt.consent.lock().map_err(lock_err)?.forget(id)?;
+        rt.output.clear(id);
+        rt.output_gate.forget(id);
+    }
+    if remove_python_env {
+        stop_worker(id);
+        remove_envs(rt, id, &versions);
     }
     refresh(rt, serve, project)?;
     Ok(())
@@ -901,19 +1328,35 @@ pub fn detail(
     })
 }
 
+/// 有効・無効を切り替える。無効にするときは、先に状態を保存して新しい起動を止め、
+/// ワーカーを止めてから、導入済みの全部の版の Python 環境を消す。
+/// 環境を消せなくても無効にはする（警告と `env_removed == false`）。再び有効にしたときは、
+/// 環境が無いところから 010 の `EnvMissing` が作り直す。
 pub fn set_enabled(
     rt: &ExtensionRuntime,
     serve: &ServeState,
     project: &ProjectState,
     id: &str,
     enabled: bool,
-) -> Result<(), IpcError> {
+    stop_worker: &dyn Fn(&str),
+) -> Result<SetEnabledOutcomeDto, IpcError> {
     rt.with_state(|s| {
         s.set_disabled(id, !enabled);
         Ok(())
     })?;
+    let versions = rt
+        .registry()
+        .entry(id)
+        .map(|e| e.installed_versions.clone())
+        .unwrap_or_default();
     refresh(rt, serve, project)?;
-    Ok(())
+    if enabled {
+        return Ok(SetEnabledOutcomeDto { env_removed: false });
+    }
+    stop_worker(id);
+    Ok(SetEnabledOutcomeDto {
+        env_removed: remove_envs(rt, id, &versions),
+    })
 }
 
 pub fn pin(
@@ -934,12 +1377,19 @@ pub fn permissions(rt: &ExtensionRuntime, id: &str) -> Result<PermissionStateDto
     let consent = rt.consent.lock().map_err(lock_err)?;
     Ok(PermissionStateDto {
         declared: entry.manifest.permissions.clone(),
+        declared_risks: entry
+            .manifest
+            .permissions
+            .iter()
+            .map(|p| permission_info(p))
+            .collect(),
         pending: consent
             .pending(&entry)
             .into_iter()
             .map(|p| PendingPermissionDto {
                 permission: p.permission,
                 warning: p.warning,
+                risk: p.risk.as_str().to_owned(),
             })
             .collect(),
     })
@@ -1112,22 +1562,52 @@ macro_rules! ctx {
 pub fn extension_install(
     app: tauri::AppHandle,
     path: String,
+    expected_digest: String,
+    confirmed_publisher: bool,
 ) -> Result<InstallOutcomeDto, IpcError> {
     let (rt, serve, project) = ctx!(app);
-    let out = install(&rt, &serve, &project, &path)?;
+    let out = install(
+        &rt,
+        &serve,
+        &project,
+        &path,
+        &expected_digest,
+        confirmed_publisher,
+    )?;
     changed(&app, "install");
     Ok(out)
+}
+
+/// 導入前の検査（読み取り専用）。
+#[tauri::command(async)]
+#[specta::specta]
+pub fn extension_inspect(
+    rt: tauri::State<'_, ExtensionRuntime>,
+    path: String,
+    language: Option<String>,
+) -> Result<PackageSummaryDto, IpcError> {
+    inspect(&rt, language.as_deref().unwrap_or("en"), &path)
 }
 
 #[tauri::command(async)]
 #[specta::specta]
 pub fn extension_remove(
     app: tauri::AppHandle,
+    py: tauri::State<'_, crate::python_commands::PythonRuntime>,
     id: String,
     version: Option<String>,
+    remove_python_env: bool,
 ) -> Result<(), IpcError> {
     let (rt, serve, project) = ctx!(app);
-    remove(&rt, &serve, &project, &id, version.as_deref())?;
+    remove(
+        &rt,
+        &serve,
+        &project,
+        &id,
+        version.as_deref(),
+        remove_python_env,
+        &|ext_id| py.manager().stop(ext_id),
+    )?;
     changed(&app, "remove");
     Ok(())
 }
@@ -1149,7 +1629,9 @@ pub fn extension_problems(
 ) -> Vec<ProblemDto> {
     let mut list = problems(&rt);
     // 失敗した Python ワーカー（環境の構築の失敗・無効・異常終了）も、拡張機能の問題として出す
-    list.extend(crate::python_commands::worker_problems(&py.manager().statuses()));
+    list.extend(crate::python_commands::worker_problems(
+        &py.manager().statuses(),
+    ));
     list
 }
 
@@ -1167,13 +1649,16 @@ pub fn extension_get(
 #[specta::specta]
 pub fn extension_set_enabled(
     app: tauri::AppHandle,
+    py: tauri::State<'_, crate::python_commands::PythonRuntime>,
     id: String,
     enabled: bool,
-) -> Result<(), IpcError> {
+) -> Result<SetEnabledOutcomeDto, IpcError> {
     let (rt, serve, project) = ctx!(app);
-    set_enabled(&rt, &serve, &project, &id, enabled)?;
+    let out = set_enabled(&rt, &serve, &project, &id, enabled, &|ext_id| {
+        py.manager().stop(ext_id)
+    })?;
     changed(&app, "state");
-    Ok(())
+    Ok(out)
 }
 
 #[tauri::command(async)]
@@ -1384,10 +1869,85 @@ mod tests {
     }
 
     #[test]
+    fn list_carries_publisher_description_and_declared_permission_risks() {
+        let temp = Temp::new();
+        let dir = temp
+            .paths()
+            .extension_dir("com.example.rich", "1.0.0")
+            .expect("パス");
+        std::fs::create_dir_all(dir.join("dist")).expect("作れる");
+        let manifest = serde_json::json!({
+            "id": "com.example.rich", "version": "1.0.0",
+            "engines": { "unnotator": "^0.0.1" }, "main": "dist/index.js",
+            "publisher": "Example Inc.", "description": "説明です",
+            "icon": "assets/icon.svg",
+            "permissions": ["project.read", "python.spawn", "network"],
+        });
+        std::fs::write(dir.join("unnotator-plugin.json"), manifest.to_string()).expect("書ける");
+        std::fs::write(dir.join("dist/index.js"), "export {}").expect("書ける");
+        temp.install_text_extension("1.0.0", &[]);
+        let (rt, serve, project) = parts(&temp);
+        refresh(&rt, &serve, &project).expect("更新できる");
+        let rows = list(&rt, "ja");
+        let rich = rows
+            .iter()
+            .find(|r| r.id == "com.example.rich")
+            .expect("ある");
+        assert_eq!(rich.publisher.as_deref(), Some("Example Inc."));
+        assert_eq!(rich.description.as_deref(), Some("説明です"));
+        assert_eq!(rich.icon.as_deref(), Some("assets/icon.svg"));
+        let got: Vec<(&str, &str)> = rich
+            .declared_permissions
+            .iter()
+            .map(|p| (p.permission.as_str(), p.risk.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("project.read", "normal"),
+                ("python.spawn", "code"),
+                ("network", "network")
+            ]
+        );
+        let plain = rows
+            .iter()
+            .find(|r| r.id == "com.example.text")
+            .expect("ある");
+        assert_eq!(plain.publisher, None);
+        assert_eq!(plain.description, None);
+        assert_eq!(plain.icon, None);
+        assert!(plain.declared_permissions.is_empty());
+    }
+
+    #[test]
+    fn permission_dtos_carry_risk_matching_warning() {
+        let temp = Temp::new();
+        temp.install_text_extension("1.0.0", &["project.read", "python.spawn", "network"]);
+        let (rt, serve, project) = parts(&temp);
+        refresh(&rt, &serve, &project).expect("更新できる");
+        let state = permissions(&rt, "com.example.text").expect("読める");
+        assert_eq!(state.pending.len(), 3);
+        for p in &state.pending {
+            assert_eq!(p.warning, p.risk != "normal", "{}", p.permission);
+        }
+        let risk_of = |name: &str| {
+            state
+                .pending
+                .iter()
+                .find(|p| p.permission == name)
+                .map(|p| p.risk.clone())
+        };
+        assert_eq!(risk_of("python.spawn").as_deref(), Some("code"));
+        assert_eq!(risk_of("network").as_deref(), Some("network"));
+        assert_eq!(risk_of("project.read").as_deref(), Some("normal"));
+        assert_eq!(state.declared_risks.len(), 3);
+    }
+
+    #[test]
     fn opening_a_project_applies_the_installed_media_rules_without_a_registry_refresh() {
         // 判定規則は、登録簿の変更（`refresh`）だけでなく、プロジェクトを開いたときにも流し込む。
         let temp = Temp::new();
-        temp.install_text_extension("1.0.0", &["assets.read"]);
+        temp.install_text_extension("1.0.0", &["project.read"]);
         std::fs::write(temp.0.join("project/a.txt"), b"hello").expect("書ける");
         let (rt, _serve, project) = parts(&temp);
         open_project(&project, &temp.0.join("project"), true, Hooks::default()).expect("開ける");
@@ -1403,7 +1963,7 @@ mod tests {
     #[test]
     fn startup_finds_installed_extensions_and_feeds_the_open_project() {
         let temp = Temp::new();
-        temp.install_text_extension("1.0.0", &["assets.read"]);
+        temp.install_text_extension("1.0.0", &["project.read"]);
         std::fs::write(temp.0.join("project/a.txt"), b"hello").expect("書ける");
         let (rt, serve, project) = parts(&temp);
         let entries = list(&rt, "en");
@@ -1437,14 +1997,16 @@ mod tests {
         assert_eq!(r.header("content-type"), Some("text/plain"));
 
         // 無効にすると、不明に戻る。有効にすると、また付く
-        set_enabled(&rt, &serve, &project, "com.example.text", false).expect("無効にできる");
+        set_enabled(&rt, &serve, &project, "com.example.text", false, &|_| {})
+            .expect("無効にできる");
         let page = list_assets(&project, &AssetFilter::default(), &Page::first(10)).expect("一覧");
         assert_eq!(page.items[0].media_type, None);
         assert_eq!(
             list(&rt, "en")[0].disabled_reason.as_deref(),
             Some("user_disabled")
         );
-        set_enabled(&rt, &serve, &project, "com.example.text", true).expect("有効にできる");
+        set_enabled(&rt, &serve, &project, "com.example.text", true, &|_| {})
+            .expect("有効にできる");
         let page = list_assets(&project, &AssetFilter::default(), &Page::first(10)).expect("一覧");
         assert!(page.items[0].media_type.is_some());
     }
@@ -1452,15 +2014,15 @@ mod tests {
     #[test]
     fn consent_and_revoke_update_the_granted_permissions_used_for_the_frame_csp() {
         let temp = Temp::new();
-        temp.install_text_extension("1.0.0", &["assets.read", "network"]);
+        temp.install_text_extension("1.0.0", &["project.read", "network"]);
         let (rt, serve, _project) = parts(&temp);
         assert!(
             serve.ext_grants_of("com.example.text").is_empty(),
             "同意前は権限なし"
         );
-        consent(&rt, &serve, "com.example.text", &["assets.read".to_owned()]).expect("同意できる");
-        assert_eq!(serve.ext_grants_of("com.example.text"), vec!["assets.read"]);
-        revoke(&rt, &serve, "com.example.text", &["assets.read".to_owned()]).expect("取り消せる");
+        consent(&rt, &serve, "com.example.text", &["project.read".to_owned()]).expect("同意できる");
+        assert_eq!(serve.ext_grants_of("com.example.text"), vec!["project.read"]);
+        revoke(&rt, &serve, "com.example.text", &["project.read".to_owned()]).expect("取り消せる");
         assert!(
             serve.ext_grants_of("com.example.text").is_empty(),
             "取り消し後は権限なし"
@@ -1470,7 +2032,7 @@ mod tests {
     #[test]
     fn consent_is_checked_per_extension_and_survives_a_restart() {
         let temp = Temp::new();
-        temp.install_text_extension("1.0.0", &["assets.read", "network"]);
+        temp.install_text_extension("1.0.0", &["project.read", "network"]);
         let (rt, serve, _project) = parts(&temp);
         let state = permissions(&rt, "com.example.text").expect("取れる");
         assert_eq!(state.pending.len(), 2);
@@ -1481,24 +2043,24 @@ mod tests {
                 .any(|p| p.permission == "network" && p.warning)
         );
         assert_eq!(
-            check_permission(&rt, "com.example.text", "assets.read")
+            check_permission(&rt, "com.example.text", "project.read")
                 .expect("判定")
                 .verdict,
             "needs_consent"
         );
         assert_eq!(
-            check_permission(&rt, "com.example.text", "labels.write")
+            check_permission(&rt, "com.example.text", "project.write")
                 .expect("判定")
                 .verdict,
             "denied"
         );
-        consent(&rt, &serve, "com.example.text", &["assets.read".to_owned()]).expect("同意できる");
+        consent(&rt, &serve, "com.example.text", &["project.read".to_owned()]).expect("同意できる");
         assert!(
             consent(
                 &rt,
                 &serve,
                 "com.example.text",
-                &["labels.write".to_owned()]
+                &["project.write".to_owned()]
             )
             .is_err(),
             "宣言に無い権限"
@@ -1506,18 +2068,18 @@ mod tests {
         drop(rt);
         let (rt, _serve, _project) = parts(&temp);
         assert_eq!(
-            check_permission(&rt, "com.example.text", "assets.read")
+            check_permission(&rt, "com.example.text", "project.read")
                 .expect("判定")
                 .verdict,
             "allowed"
         );
-        assert!(check_permission(&rt, "com.example.ghost", "assets.read").is_err());
+        assert!(check_permission(&rt, "com.example.ghost", "project.read").is_err());
     }
 
     #[test]
     fn removing_an_extension_forgets_its_consent_and_old_staging_is_cleared() {
         let temp = Temp::new();
-        temp.install_text_extension("1.0.0", &["assets.read"]);
+        temp.install_text_extension("1.0.0", &["project.read"]);
         std::fs::create_dir_all(temp.paths().staging_dir().join("half")).expect("作れる");
         let (rt, serve, project) = parts(&temp);
         assert_eq!(
@@ -1527,10 +2089,19 @@ mod tests {
             0,
             "起動時に片付く"
         );
-        consent(&rt, &serve, "com.example.text", &["assets.read".to_owned()]).expect("同意");
-        remove(&rt, &serve, &project, "com.example.text", None).expect("消せる");
+        consent(&rt, &serve, "com.example.text", &["project.read".to_owned()]).expect("同意");
+        remove(
+            &rt,
+            &serve,
+            &project,
+            "com.example.text",
+            None,
+            true,
+            &|_| {},
+        )
+        .expect("消せる");
         assert!(list(&rt, "en").is_empty());
-        temp.install_text_extension("1.0.0", &["assets.read"]);
+        temp.install_text_extension("1.0.0", &["project.read"]);
         refresh(&rt, &serve, &project).expect("読み直せる");
         assert_eq!(
             permissions(&rt, "com.example.text")
@@ -1571,18 +2142,516 @@ mod tests {
         assert!(list(&rt, "en").is_empty());
         assert!(dev.is_dir(), "フォルダは残る");
         assert_eq!(
-            install(&rt, &serve, &project, "/nowhere.unnoplugin")
+            install(&rt, &serve, &project, "/nowhere.unnoplugin", "x", false)
                 .unwrap_err()
                 .code,
-            "io"
+            "io_failed"
         );
         let bad = temp.0.join("bad.unnoplugin");
         std::fs::write(&bad, b"not a zip").expect("書ける");
         assert_eq!(
-            install(&rt, &serve, &project, &bad.to_string_lossy())
+            install(&rt, &serve, &project, &bad.to_string_lossy(), "x", false)
                 .unwrap_err()
                 .code,
-            "package"
+            "invalid_package"
+        );
+    }
+
+    // --- 導入の失敗の分類（T016） ---
+
+    fn fixture(name: &str) -> String {
+        format!(
+            "{}/../crates/extensions/tests/fixtures/packages/{name}.unnoplugin",
+            env!("CARGO_MANIFEST_DIR")
+        )
+    }
+
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = !0_u32;
+        for &byte in data {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ (0xEDB8_8320 & (!(crc & 1)).wrapping_add(1));
+            }
+        }
+        !crc
+    }
+
+    /// 保存（無圧縮）の zip を書く。
+    fn write_zip(path: &std::path::Path, files: &[(&str, &[u8])]) {
+        let (mut out, mut central) = (Vec::new(), Vec::new());
+        for (name, data) in files {
+            let offset = u32::try_from(out.len()).expect("小さい");
+            let (crc, size) = (crc32(data), u32::try_from(data.len()).expect("小さい"));
+            let name_len = u16::try_from(name.len()).expect("短い");
+            let mut head = Vec::new();
+            head.extend_from_slice(&[20, 0, 0, 0, 0, 0, 0, 0, 0x21, 0]);
+            head.extend_from_slice(&crc.to_le_bytes());
+            head.extend_from_slice(&size.to_le_bytes());
+            head.extend_from_slice(&size.to_le_bytes());
+            head.extend_from_slice(&name_len.to_le_bytes());
+            head.extend_from_slice(&[0, 0]);
+            out.extend_from_slice(&0x0403_4b50_u32.to_le_bytes());
+            out.extend_from_slice(&head);
+            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(data);
+            central.extend_from_slice(&0x0201_4b50_u32.to_le_bytes());
+            central.extend_from_slice(&[20, 3]);
+            central.extend_from_slice(&head);
+            central.extend_from_slice(&[0; 6]);
+            central.extend_from_slice(&(0o100_644_u32 << 16).to_le_bytes());
+            central.extend_from_slice(&offset.to_le_bytes());
+            central.extend_from_slice(name.as_bytes());
+        }
+        let (count, size, at) = (
+            u16::try_from(files.len()).expect("少ない"),
+            u32::try_from(central.len()).expect("小さい"),
+            u32::try_from(out.len()).expect("小さい"),
+        );
+        out.extend_from_slice(&central);
+        out.extend_from_slice(&0x0605_4b50_u32.to_le_bytes());
+        out.extend_from_slice(&[0; 4]);
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&at.to_le_bytes());
+        out.extend_from_slice(&[0, 0]);
+        std::fs::write(path, out).expect("書ける");
+    }
+
+    fn listing(dir: &std::path::Path) -> Vec<String> {
+        fn walk(dir: &std::path::Path, out: &mut Vec<String>) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for e in entries.flatten() {
+                out.push(e.path().display().to_string());
+                if e.path().is_dir() {
+                    walk(&e.path(), out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(dir, &mut out);
+        out.sort();
+        out
+    }
+
+    /// 失敗の `message` は、画面が読む JSON（`message` と分類ごとの `detail`）。
+    fn detail_of(error: &IpcError) -> serde_json::Value {
+        serde_json::from_str(&error.message).expect("message は JSON")
+    }
+
+    #[test]
+    fn install_failures_are_classified_and_leave_the_data_folder_untouched() {
+        let temp = Temp::new();
+        let (rt, serve, project) = parts(&temp);
+        let manifest_bad = temp.0.join("manifest-bad.unnoplugin");
+        write_zip(
+            &manifest_bad,
+            &[(
+                "unnotator-plugin.json",
+                br#"{"id":"com.example.x","version":"1.0.0","engines":{"unnotator":"^0.0.1"},"main":"dist/index.js","permissions":"x"}"#,
+            )],
+        );
+        let reserved = temp.0.join("reserved.unnoplugin");
+        write_zip(
+            &reserved,
+            &[
+                (
+                    "unnotator-plugin.json",
+                    br#"{"id":"core.thing","version":"1.0.0","engines":{"unnotator":"^0.0.1"},"main":"dist/index.js"}"#,
+                ),
+                ("dist/index.js", b"export {}"),
+            ],
+        );
+        let before = listing(&temp.0.join("data"));
+        let cases: Vec<(String, &str)> = vec![
+            (fixture("ext-broken"), "invalid_package"),
+            (fixture("ext-engine"), "engine_mismatch"),
+            (manifest_bad.display().to_string(), "manifest_invalid"),
+            (reserved.display().to_string(), "id_reserved"),
+            (
+                temp.0.join("nowhere.unnoplugin").display().to_string(),
+                "io_failed",
+            ),
+        ];
+        for (path, code) in cases {
+            let error = install(&rt, &serve, &project, &path, "whatever", true).unwrap_err();
+            assert_eq!(error.code, code, "{path}: {}", error.message);
+            let detail = detail_of(&error);
+            assert!(detail["message"].is_string(), "{code}: {detail}");
+            if code == "manifest_invalid" {
+                assert!(
+                    detail["pointer"]
+                        .as_str()
+                        .is_some_and(|p| p.starts_with("/permissions"))
+                );
+            }
+            if code == "engine_mismatch" {
+                assert_eq!(detail["required"], "^9.0.0");
+            }
+            assert_eq!(
+                listing(&temp.0.join("data")),
+                before,
+                "{code}: 何も残らない"
+            );
+        }
+    }
+
+    #[test]
+    fn inspect_returns_the_summary_dto_with_risks_and_does_not_install() {
+        let temp = Temp::new();
+        let (rt, _serve, _project) = parts(&temp);
+        let before = listing(&temp.0.join("data"));
+        let s = inspect(&rt, "en", &fixture("ext-py")).expect("検査できる");
+        assert_eq!(s.id, "com.unitos.ext-py");
+        assert!(
+            s.permissions
+                .iter()
+                .any(|p| p.permission == "python.spawn" && p.risk == PermissionRiskDto::Code)
+        );
+        assert!(!s.already_installed);
+        assert_eq!(listing(&temp.0.join("data")), before);
+        assert_eq!(
+            inspect(&rt, "en", &fixture("ext-broken")).unwrap_err().code,
+            "invalid_package"
+        );
+    }
+
+    #[test]
+    fn install_requires_the_digest_that_inspect_returned() {
+        let temp = Temp::new();
+        let (rt, serve, project) = parts(&temp);
+        let path = fixture("ext-plain");
+        let summary = inspect(&rt, "en", &path).expect("検査できる");
+        let before = listing(&temp.0.join("data"));
+        let error = install(&rt, &serve, &project, &path, "stale", true).unwrap_err();
+        assert_eq!(error.code, "changed_since_inspect");
+        assert_eq!(listing(&temp.0.join("data")), before, "何も導入されない");
+        // 一致すれば導入できる。権限の同意は記録されない
+        let out = install(
+            &rt,
+            &serve,
+            &project,
+            &path,
+            &summary.declaration_digest,
+            true,
+        )
+        .expect("導入できる");
+        assert!(!out.already_installed);
+        assert_eq!(list(&rt, "en").len(), 1);
+        let pending = permissions(&rt, &summary.id).expect("読める");
+        assert_eq!(pending.pending.len(), summary.permissions.len());
+        // 導入後の作業フォルダは空
+        let staging = rt.paths().staging_dir();
+        assert!(std::fs::read_dir(staging).map_or(true, |mut d| d.next().is_none()));
+        // 同じものをもう一度: 成功の一種として扱う
+        let again = install(
+            &rt,
+            &serve,
+            &project,
+            &path,
+            &summary.declaration_digest,
+            false,
+        )
+        .expect("導入できる");
+        assert!(again.already_installed);
+    }
+
+    fn saved_publishers(temp: &Temp) -> Vec<String> {
+        ExtensionsState::load(&temp.paths().state_file())
+            .known_publishers()
+            .to_vec()
+    }
+
+    fn digest_of(rt: &ExtensionRuntime, path: &str) -> String {
+        inspect(rt, "en", path)
+            .expect("検査できる")
+            .declaration_digest
+    }
+
+    #[test]
+    fn an_unknown_publisher_must_be_confirmed_and_nothing_is_installed_otherwise() {
+        let temp = Temp::new();
+        let (rt, serve, project) = parts(&temp);
+        let path = fixture("ext-plain");
+        let digest = digest_of(&rt, &path);
+        let before = listing(&temp.0.join("data"));
+        let error = install(&rt, &serve, &project, &path, &digest, false).unwrap_err();
+        assert_eq!(error.code, "publisher_unconfirmed", "{}", error.message);
+        assert_eq!(listing(&temp.0.join("data")), before, "何も導入されない");
+        assert!(saved_publishers(&temp).is_empty());
+        assert!(list(&rt, "en").is_empty());
+    }
+
+    #[test]
+    fn a_confirmed_install_records_the_publisher_and_a_second_one_passes_unconfirmed() {
+        let temp = Temp::new();
+        let (rt, serve, project) = parts(&temp);
+        let plain = fixture("ext-plain");
+        let digest = digest_of(&rt, &plain);
+        let out = install(&rt, &serve, &project, &plain, &digest, true).expect("導入できる");
+        assert!(!out.already_installed);
+        // 保存されている（作り直しても残る）
+        assert_eq!(saved_publishers(&temp), ["unitos"]);
+        assert_eq!(
+            rt.state.lock().expect("ロック").known_publishers(),
+            ["unitos"]
+        );
+        // 権限の同意は記録されない
+        let pending = permissions(&rt, &out.id).expect("読める");
+        assert_eq!(pending.pending.len(), 1);
+        // 同じ発行元の 2 つ目は、確認なしで通る（SC-006）
+        let py = fixture("ext-py");
+        let digest = digest_of(&rt, &py);
+        install(&rt, &serve, &project, &py, &digest, false).expect("確認なしで通る");
+        assert_eq!(list(&rt, "en").len(), 2);
+        assert_eq!(saved_publishers(&temp), ["unitos"], "重複しない");
+    }
+
+    #[test]
+    fn a_package_without_a_publisher_is_refused_at_inspect_and_install_and_leaves_nothing() {
+        let temp = Temp::new();
+        let (rt, serve, project) = parts(&temp);
+        let path = fixture("ext-nopub");
+        let error = inspect(&rt, "en", &path).unwrap_err();
+        assert_eq!(error.code, "publisher_missing");
+        // 確認の有無にかかわらず、導入できない（検査の結果を持たない呼び出しでも）
+        for confirmed in [false, true] {
+            let error = install(&rt, &serve, &project, &path, "sha256:any", confirmed).unwrap_err();
+            assert_eq!(error.code, "publisher_missing");
+        }
+        assert!(list(&rt, "en").is_empty());
+        assert!(saved_publishers(&temp).is_empty(), "記録しない");
+    }
+
+    #[test]
+    fn a_package_swapped_after_inspect_is_refused_as_changed() {
+        let temp = Temp::new();
+        let (rt, serve, project) = parts(&temp);
+        let path = temp.0.join("swap.unnoplugin");
+        std::fs::copy(fixture("ext-plain"), &path).expect("写せる");
+        let digest = digest_of(&rt, &path.display().to_string());
+        // 検査のあとに、別の宣言（強い権限つき）の同じ名前のファイルへ差し替える
+        std::fs::copy(fixture("ext-py"), &path).expect("写せる");
+        let before = listing(&temp.0.join("data"));
+        let error = install(
+            &rt,
+            &serve,
+            &project,
+            &path.display().to_string(),
+            &digest,
+            true,
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "changed_since_inspect");
+        assert_eq!(listing(&temp.0.join("data")), before);
+        assert!(saved_publishers(&temp).is_empty());
+    }
+
+    #[test]
+    fn a_failed_publisher_save_fails_the_install_and_leaves_nothing() {
+        let temp = Temp::new();
+        let (rt, serve, project) = parts(&temp);
+        let path = fixture("ext-plain");
+        let digest = digest_of(&rt, &path);
+        // 状態の保存先をフォルダにして、書けなくする
+        std::fs::create_dir_all(temp.paths().state_file()).expect("作れる");
+        let error = install(&rt, &serve, &project, &path, &digest, true).unwrap_err();
+        assert_eq!(error.code, "io", "{}", error.message);
+        assert!(list(&rt, "en").is_empty(), "導入は取り消される");
+        assert!(
+            rt.state
+                .lock()
+                .expect("ロック")
+                .known_publishers()
+                .is_empty()
+        );
+        assert!(
+            !temp
+                .paths()
+                .extensions_dir()
+                .join("com.unitos.ext-plain")
+                .exists()
+        );
+    }
+
+    // --- 無効・削除と Python 環境（T031） ---
+
+    use std::cell::RefCell;
+
+    const TEXT_ID: &str = "com.example.text";
+
+    fn make_env(temp: &Temp, id: &str, version: &str) -> PathBuf {
+        let dir = temp.paths().python_env_dir(id, version).expect("パス");
+        std::fs::create_dir_all(dir.join("lib")).expect("作れる");
+        std::fs::write(dir.join("lib/x.py"), "x").expect("書ける");
+        dir
+    }
+
+    #[test]
+    fn disabling_stops_the_worker_before_removing_every_version_env() {
+        let temp = Temp::new();
+        temp.install_text_extension("1.0.0", &[]);
+        temp.install_text_extension("2.0.0", &[]);
+        let env1 = make_env(&temp, TEXT_ID, "1.0.0");
+        let env2 = make_env(&temp, TEXT_ID, "2.0.0");
+        let other = make_env(&temp, "com.example.other", "1.0.0");
+        let uv_cache = temp.0.join("cache/uv");
+        std::fs::create_dir_all(&uv_cache).expect("作れる");
+        let (rt, serve, project) = parts(&temp);
+        let log: RefCell<Vec<String>> = RefCell::new(Vec::new());
+        let stop = |id: &str| {
+            // 止める時点では、環境はまだある
+            log.borrow_mut().push(format!(
+                "stop {id} env_present={}",
+                env1.exists() && env2.exists()
+            ));
+        };
+        let out = set_enabled(&rt, &serve, &project, TEXT_ID, false, &stop).expect("無効にできる");
+        assert!(out.env_removed);
+        assert_eq!(*log.borrow(), [format!("stop {TEXT_ID} env_present=true")]);
+        assert!(!env1.exists() && !env2.exists());
+        assert!(other.exists(), "ほかの拡張機能の環境は残る");
+        assert!(uv_cache.exists(), "uv のキャッシュは残る");
+        let entry = list(&rt, "en")
+            .into_iter()
+            .find(|e| e.id == TEXT_ID)
+            .expect("ある");
+        assert_eq!(entry.status, "disabled");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn disabling_still_disables_when_the_env_cannot_be_removed() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = Temp::new();
+        temp.install_text_extension("1.0.0", &[]);
+        let env = make_env(&temp, TEXT_ID, "1.0.0");
+        let id_dir = env.parent().expect("親").to_path_buf();
+        std::fs::set_permissions(&id_dir, std::fs::Permissions::from_mode(0o555))
+            .expect("変えられる");
+        let (rt, serve, project) = parts(&temp);
+        let result = set_enabled(&rt, &serve, &project, TEXT_ID, false, &|_| {});
+        std::fs::set_permissions(&id_dir, std::fs::Permissions::from_mode(0o755)).expect("戻せる");
+        let out = result.expect("無効にはなる");
+        assert!(!out.env_removed);
+        assert!(env.exists(), "消せなかった");
+        let entry = list(&rt, "en")
+            .into_iter()
+            .find(|e| e.id == TEXT_ID)
+            .expect("ある");
+        assert_eq!(entry.status, "disabled");
+    }
+
+    #[test]
+    fn enabling_stops_nothing_removes_nothing_and_a_missing_env_stays_rebuildable() {
+        let temp = Temp::new();
+        temp.install_text_extension("1.0.0", &[]);
+        let (rt, serve, project) = parts(&temp);
+        let stopped = RefCell::new(0);
+        let stop = |_: &str| *stopped.borrow_mut() += 1;
+        // 無効（環境は最初から無い。環境が無いことは失敗ではない）
+        let out = set_enabled(&rt, &serve, &project, TEXT_ID, false, &stop).expect("無効にできる");
+        assert!(out.env_removed);
+        assert_eq!(*stopped.borrow(), 1);
+        // 再び有効: 止めない・消さない。環境が無いまま（010 の EnvMissing から作り直す）
+        let out = set_enabled(&rt, &serve, &project, TEXT_ID, true, &stop).expect("有効にできる");
+        assert!(!out.env_removed);
+        assert_eq!(*stopped.borrow(), 1);
+        let entry = list(&rt, "en")
+            .into_iter()
+            .find(|e| e.id == TEXT_ID)
+            .expect("ある");
+        assert_eq!(entry.status, "enabled");
+        assert!(
+            !temp
+                .paths()
+                .python_env_dir(TEXT_ID, "1.0.0")
+                .expect("パス")
+                .exists()
+        );
+    }
+
+    #[test]
+    fn remove_deletes_the_env_only_when_asked_and_only_for_that_version() {
+        let temp = Temp::new();
+        temp.install_text_extension("1.0.0", &[]);
+        temp.install_text_extension("2.0.0", &[]);
+        let env1 = make_env(&temp, TEXT_ID, "1.0.0");
+        let env2 = make_env(&temp, TEXT_ID, "2.0.0");
+        let (rt, serve, project) = parts(&temp);
+        let stopped = RefCell::new(Vec::<String>::new());
+        let stop = |id: &str| stopped.borrow_mut().push(id.to_owned());
+        // 偽: 版を消しても環境は残る
+        remove(&rt, &serve, &project, TEXT_ID, Some("1.0.0"), false, &stop).expect("消せる");
+        assert!(env1.exists() && env2.exists());
+        assert!(stopped.borrow().is_empty());
+        // 真: その版の環境だけ消える
+        remove(&rt, &serve, &project, TEXT_ID, Some("2.0.0"), true, &stop).expect("消せる");
+        assert!(!env2.exists());
+        assert!(env1.exists(), "別の版の環境は残る");
+        assert_eq!(*stopped.borrow(), [TEXT_ID]);
+    }
+
+    #[test]
+    fn remove_all_versions_forgets_consent_and_removes_every_env_but_nothing_else() {
+        let temp = Temp::new();
+        temp.install_text_extension("1.0.0", &["project.read"]);
+        temp.install_text_extension("2.0.0", &["project.read"]);
+        let env1 = make_env(&temp, TEXT_ID, "1.0.0");
+        let env2 = make_env(&temp, TEXT_ID, "2.0.0");
+        let other = make_env(&temp, "com.example.other", "1.0.0");
+        std::fs::write(temp.0.join("project/a.txt"), b"hello").expect("書ける");
+        let (rt, serve, project) = parts(&temp);
+        consent(&rt, &serve, TEXT_ID, &["project.read".to_owned()]).expect("同意できる");
+        rt.with_state(|s| s.add_publisher("Acme"))
+            .expect("記録できる");
+        let state_before = std::fs::read(temp.paths().state_file()).expect("読める");
+        remove(&rt, &serve, &project, TEXT_ID, None, true, &|_| {}).expect("消せる");
+        assert!(!env1.exists() && !env2.exists());
+        assert!(other.exists());
+        assert!(
+            temp.0.join("project/a.txt").exists(),
+            "プロジェクトのフォルダには触れない"
+        );
+        assert_eq!(
+            std::fs::read(temp.paths().state_file()).expect("読める"),
+            state_before,
+            "利用者の状態（発行元など）は変わらない"
+        );
+        assert!(list(&rt, "en").is_empty());
+        let declared = ["project.read".to_owned()];
+        assert!(
+            rt.consent
+                .lock()
+                .expect("ロック")
+                .effective_for(TEXT_ID, "1.0.0", &declared)
+                .is_empty(),
+            "同意の記録も消えた"
+        );
+        // 版を指定した削除は、同意の記録を残す
+        temp.install_text_extension("1.0.0", &["project.read"]);
+        refresh(&rt, &serve, &project).expect("更新できる");
+        consent(&rt, &serve, TEXT_ID, &["project.read".to_owned()]).expect("同意できる");
+        remove(
+            &rt,
+            &serve,
+            &project,
+            TEXT_ID,
+            Some("1.0.0"),
+            false,
+            &|_| {},
+        )
+        .expect("消せる");
+        assert!(
+            !rt.consent
+                .lock()
+                .expect("ロック")
+                .effective_for(TEXT_ID, "1.0.0", &declared)
+                .is_empty(),
+            "版を指定した削除は同意を残す"
         );
     }
 
@@ -1640,12 +2709,17 @@ mod tests {
     #[test]
     fn ext_commands_are_refused_without_declaration_or_consent() {
         let temp = Temp::new();
-        let (rt, project, asset) = ready(
-            &temp,
-            &["annotations.write", "labels.write"],
-            &["annotations.write"],
+        // 宣言していて同意が無い
+        let (rt, project, asset) = ready(&temp, &["project.write"], &[]);
+        assert_eq!(
+            ext_apply(&rt, &project, "com.example.text", create_annotation(&asset, None))
+                .unwrap_err()
+                .code,
+            "needs_consent"
         );
         // 同意のある権限は通る
+        let temp = Temp::new();
+        let (rt, project, asset) = ready(&temp, &["project.write"], &["project.write"]);
         ext_apply(
             &rt,
             &project,
@@ -1653,14 +2727,16 @@ mod tests {
             create_annotation(&asset, None),
         )
         .expect("通る");
-        // 宣言していて同意が無い
+        // 知らない拡張機能
         assert_eq!(
-            ext_apply(&rt, &project, "com.example.text", create_label("a"))
+            ext_apply(&rt, &project, "com.example.ghost", create_label("b"))
                 .unwrap_err()
                 .code,
-            "needs_consent"
+            "not_found"
         );
-        // 宣言していない
+        // 宣言していない（読み取りだけ宣言した拡張機能は、書き込めない）
+        let temp = Temp::new();
+        let (rt, project, asset) = ready(&temp, &["project.read"], &["project.read"]);
         let status = Command::SetAssetStatus {
             asset_id: asset.clone(),
             status: unnotator_core::command::Status::Done,
@@ -1671,14 +2747,9 @@ mod tests {
                 .code,
             "permission_denied"
         );
-        // 知らない拡張機能
-        assert_eq!(
-            ext_apply(&rt, &project, "com.example.ghost", create_label("b"))
-                .unwrap_err()
-                .code,
-            "not_found"
-        );
-        // 拒否されたものは、何も書かない
+        // 読み取りの宣言が無ければ、読み取りのメソッドも拒否される
+        let temp = Temp::new();
+        let (rt, _project, _asset) = ready(&temp, &["project.write"], &["project.write"]);
         assert_eq!(
             ext_check_method(&rt, "com.example.text", "labels.list")
                 .unwrap_err()
@@ -1690,7 +2761,7 @@ mod tests {
     #[test]
     fn ext_commands_never_open_core_only_commands() {
         let temp = Temp::new();
-        let all = ["annotations.write", "labels.write", "project.status"];
+        let all = ["project.write"];
         let (rt, project, asset) = ready(&temp, &all, &all);
         for command in [
             Command::DeleteAsset {
@@ -1742,7 +2813,7 @@ mod tests {
         for requested in [None, Some("manual"), Some("com.example.other")] {
             let temp = Temp::new();
             let (rt, _project, asset) =
-                ready(&temp, &["annotations.write"], &["annotations.write"]);
+                ready(&temp, &["project.write"], &["project.write"]);
             let fixed = authorize_command(
                 &rt,
                 "com.example.text",
@@ -1753,7 +2824,7 @@ mod tests {
         }
         // Transaction の中の作成も固定する
         let temp = Temp::new();
-        let (rt, _project, asset) = ready(&temp, &["annotations.write"], &["annotations.write"]);
+        let (rt, _project, asset) = ready(&temp, &["project.write"], &["project.write"]);
         let tx = Command::Transaction {
             commands: vec![
                 create_annotation(&asset, Some("manual")),
@@ -1775,7 +2846,7 @@ mod tests {
     #[test]
     fn ext_writes_go_through_apply_and_round_trip_with_undo_and_redo() {
         let temp = Temp::new();
-        let (rt, project, asset) = ready(&temp, &["annotations.write"], &["annotations.write"]);
+        let (rt, project, asset) = ready(&temp, &["project.write"], &["project.write"]);
         let page = |project: &ProjectState| {
             crate::query_commands::page(project, &asset, None, None)
                 .expect("一覧")
@@ -1804,8 +2875,8 @@ mod tests {
         let temp = Temp::new();
         let (rt, project, asset) = ready(
             &temp,
-            &["annotations.write", "annotations.read", "assets.read"],
-            &["annotations.write", "annotations.read"],
+            &["project.write", "project.read"],
+            &["project.write", "project.read"],
         );
         let id = "com.example.text";
         ext_apply(&rt, &project, id, create_annotation(&asset, None)).expect("作れる");
@@ -1814,7 +2885,13 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].source, id);
         assert!(!rows[0].selector_json.is_empty());
-        // 同意の無い読み取りは、何も返さない
+        // 同意の無い読み取りは、何も返さない（書き込みだけ同意した拡張機能）
+        let temp = Temp::new();
+        let (rt, project, asset) = ready(
+            &temp,
+            &["project.write", "project.read"],
+            &["project.write"],
+        );
         assert_eq!(
             ext_asset_bytes(&rt, &project, id, &asset, 0.0, None)
                 .unwrap_err()
@@ -1833,7 +2910,7 @@ mod tests {
     #[test]
     fn asset_bytes_respect_range_and_the_per_call_cap() {
         let temp = Temp::new();
-        let (rt, project, asset) = ready(&temp, &["assets.read"], &["assets.read"]);
+        let (rt, project, asset) = ready(&temp, &["project.read"], &["project.read"]);
         let id = "com.example.text";
         let all = ext_asset_bytes(&rt, &project, id, &asset, 0.0, None).expect("読める");
         assert_eq!(all, b"hello");
@@ -1875,7 +2952,7 @@ mod tests {
     #[test]
     fn ext_metadata_is_pinned_to_the_extension_namespace_and_round_trips() {
         let temp = Temp::new();
-        let (rt, project, asset) = ready(&temp, &["assets.metadata"], &["assets.metadata"]);
+        let (rt, project, asset) = ready(&temp, &["project.write"], &["project.write"]);
         let id = "com.example.text";
         // 他の拡張機能の名前空間を名乗っても、自分の名前空間に書かれる
         ext_apply(
@@ -1908,8 +2985,8 @@ mod tests {
         let temp = Temp::new();
         let (rt, project, asset) = ready(
             &temp,
-            &["annotations.write", "annotations.read", "assets.metadata"],
-            &["annotations.write", "annotations.read", "assets.metadata"],
+            &["project.write", "project.read"],
+            &["project.write", "project.read"],
         );
         let id = "com.example.text";
         let count = |project: &ProjectState| {
@@ -2029,7 +3106,7 @@ mod tests {
     #[test]
     fn project_files_stay_inside_the_extension_directory() {
         let temp = Temp::new();
-        let (rt, project, _asset) = ready(&temp, &["project.files"], &["project.files"]);
+        let (rt, project, _asset) = ready(&temp, &["project.read", "project.write"], &["project.read", "project.write"]);
         let id = "com.example.text";
         ext_project_file_put(&rt, &project, id, "notes/a.txt", b"hello").expect("書ける");
         assert_eq!(
@@ -2074,7 +3151,7 @@ mod tests {
     #[test]
     fn project_files_need_the_permission() {
         let temp = Temp::new();
-        let (rt, project, _asset) = ready(&temp, &["project.files"], &[]);
+        let (rt, project, _asset) = ready(&temp, &["project.write"], &[]);
         assert_eq!(
             ext_project_file_put(&rt, &project, "com.example.text", "a.txt", b"x")
                 .unwrap_err()
@@ -2090,5 +3167,75 @@ mod tests {
         assert!(ok.ends_with("plugins/com.example.text/a/b.txt"));
         assert!(plugin_file_path(base, "../evil", "a").is_err());
         assert!(plugin_file_path(base, "a/b", "a").is_err());
+    }
+
+    #[test]
+    fn ext_log_pushes_into_the_buffer_per_extension() {
+        let temp = Temp::new();
+        temp.install_text_extension("1.0.0", &[]);
+        let (rt, _serve, _project) = parts(&temp);
+        ext_log_record(&rt, TEXT_ID, "warn", "hello", 1000).expect("積める");
+        ext_log_record(&rt, TEXT_ID, "info", &"x".repeat(3000), 1000).expect("積める");
+        let lines = ext_output_lines(&rt, TEXT_ID, Some(10));
+        assert_eq!(lines.len(), 2);
+        assert_eq!(
+            (lines[0].level.as_str(), lines[0].text.as_str()),
+            ("warn", "hello")
+        );
+        assert_eq!(lines[1].text.chars().count(), 2000);
+        assert!(ext_output_lines(&rt, "com.example.other", None).is_empty());
+        assert_eq!(ext_output_lines(&rt, TEXT_ID, Some(1)).len(), 1);
+    }
+
+    #[test]
+    fn ext_log_is_refused_for_unknown_extensions_and_leaves_no_line() {
+        let temp = Temp::new();
+        let (rt, _serve, _project) = parts(&temp);
+        assert!(ext_log_record(&rt, "com.example.ghost", "info", "x", 1).is_err());
+        assert!(ext_output_lines(&rt, "com.example.ghost", None).is_empty());
+    }
+
+    #[test]
+    fn ext_log_asks_for_an_event_per_100ms_and_a_trailing_one() {
+        let temp = Temp::new();
+        temp.install_text_extension("1.0.0", &[]);
+        let (rt, _serve, _project) = parts(&temp);
+        let sent: Vec<Gate> = [1000, 1010, 1099, 1100]
+            .iter()
+            .map(|t| ext_log_record(&rt, TEXT_ID, "info", "x", *t).expect("積める"))
+            .collect();
+        assert_eq!(
+            sent,
+            [
+                Gate::Now,
+                Gate::Trailing { after_ms: 90 },
+                Gate::Skip,
+                Gate::Now
+            ]
+        );
+    }
+
+    #[test]
+    fn removing_everything_clears_the_output_but_one_version_does_not() {
+        let temp = Temp::new();
+        temp.install_text_extension("1.0.0", &[]);
+        temp.install_text_extension("2.0.0", &[]);
+        let (rt, serve, project) = parts(&temp);
+        ext_log_record(&rt, TEXT_ID, "info", "x", 1).expect("積める");
+        rt.output().push("com.example.other", "info", "keep");
+        remove(
+            &rt,
+            &serve,
+            &project,
+            TEXT_ID,
+            Some("1.0.0"),
+            false,
+            &|_| {},
+        )
+        .expect("消せる");
+        assert_eq!(ext_output_lines(&rt, TEXT_ID, None).len(), 1);
+        remove(&rt, &serve, &project, TEXT_ID, None, false, &|_| {}).expect("消せる");
+        assert!(ext_output_lines(&rt, TEXT_ID, None).is_empty());
+        assert_eq!(ext_output_lines(&rt, "com.example.other", None).len(), 1);
     }
 }

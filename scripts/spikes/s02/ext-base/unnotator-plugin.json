@@ -1,5 +1,5 @@
 {
-  "id": "dev.spike.base",
+  "id": "com.unnotator.spike.base",
   "version": "0.0.1",
   "engines": { "unnotator": "^0.0.1" },
   "main": "dist/index.js",

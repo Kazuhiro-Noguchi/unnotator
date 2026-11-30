@@ -11,12 +11,15 @@ pub mod gate;
 pub mod limits;
 pub mod manifest;
 pub mod names;
+pub mod output;
 pub mod package;
 pub mod paths;
+pub mod publisher;
 pub mod registry;
 pub mod resolve;
 pub mod state;
 pub mod store;
+pub mod trust;
 
 pub use error::ExtensionError;
 

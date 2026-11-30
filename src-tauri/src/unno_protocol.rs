@@ -582,7 +582,7 @@ mod tests {
 
         serve.set_ext_grants(BTreeMap::from([(
             "com.example.text".to_owned(),
-            vec!["assets.read".to_owned()],
+            vec!["project.read".to_owned()],
         )]));
         assert!(csp_of(&serve).contains("img-src data: unno: http://unno.localhost"));
     }

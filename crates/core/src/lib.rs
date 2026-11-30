@@ -15,6 +15,7 @@ pub mod query;
 pub mod recovery;
 pub mod serve;
 pub mod settings;
+pub mod text;
 
 /// DB スキーマ（契約の正本の SQL をそのまま埋め込む）。
 pub mod migrations {

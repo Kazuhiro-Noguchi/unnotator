@@ -552,7 +552,7 @@ fn with_assets(permissions: &[&str]) -> H {
 
 #[test]
 fn asset_placeholders_reach_the_worker_as_asset_refs() {
-    let h = with_assets(&["assets.read"]);
+    let h = with_assets(&["project.read"]);
     let result = h.call("echo", json!({"image": {"$asset": "a1"}, "t": 0.5})).unwrap();
     assert_eq!(result["image"]["path"], "/p/a1.jpg");
     assert_eq!(result["image"]["id"], "a1");
@@ -561,7 +561,7 @@ fn asset_placeholders_reach_the_worker_as_asset_refs() {
 
 #[test]
 fn missing_assets_and_missing_permission_stop_the_request_before_the_worker() {
-    let h = with_assets(&["assets.read"]);
+    let h = with_assets(&["project.read"]);
     let error = h.call("echo", json!({"image": {"$asset": "nope"}})).unwrap_err();
     assert_eq!(error.code, INVALID_PARAMS);
     assert_eq!(error.data.as_ref().unwrap()["missing"], json!(["nope"]));
@@ -621,7 +621,7 @@ fn host_error_code(reply: &Value) -> i64 {
 
 #[test]
 fn host_get_asset_returns_the_asset_with_the_workers_own_request_id() {
-    let h = with_assets(&["assets.read"]);
+    let h = with_assets(&["project.read"]);
     let reply = host_call(&h, "host/getAsset", json!({"id": "a1"}));
     assert_eq!(reply["id"], "a1");
     assert_eq!(reply["path"], "/p/a1.jpg");
@@ -632,17 +632,24 @@ fn host_get_asset_returns_the_asset_with_the_workers_own_request_id() {
 
 #[test]
 fn host_calls_follow_the_spawning_extensions_permissions() {
-    let h = with_assets(&["assets.read"]); // annotations.read・labels.read は無い
-    assert_eq!(host_error_code(&host_call(&h, "host/queryAnnotations", json!({}))), PERMISSION_DENIED_CODE);
-    assert_eq!(host_error_code(&host_call(&h, "host/listLabels", json!({}))), PERMISSION_DENIED_CODE);
+    // project.read が無い（書き込みだけ）と、3 つとも拒否される
+    let h = with_assets(&["project.write"]);
+    for method in ["host/getAsset", "host/queryAnnotations", "host/listLabels"] {
+        assert_eq!(host_error_code(&host_call(&h, method, json!({"id": "a1"}))), PERMISSION_DENIED_CODE, "{method}");
+    }
+    // project.read があれば、通る
+    let h = with_assets(&["project.read"]);
     assert!(host_call(&h, "host/getAsset", json!({"id": "a1"}))["id"] == "a1");
+    for method in ["host/queryAnnotations", "host/listLabels"] {
+        assert!(host_call(&h, method, json!({}))["error"].is_null(), "{method}");
+    }
 }
 
 const PERMISSION_DENIED_CODE: i64 = unnotator_worker::error::PERMISSION_DENIED;
 
 #[test]
 fn write_like_and_unknown_host_methods_are_method_not_found() {
-    let h = with_assets(&["assets.read", "annotations.read", "labels.read"]);
+    let h = with_assets(&["project.read"]);
     for method in ["host/applyCommand", "host/setAssetNote", "host/nope", "initialize", "$/progress"] {
         assert_eq!(host_error_code(&host_call(&h, method, json!({}))), METHOD_NOT_FOUND, "{method}");
     }
@@ -650,7 +657,7 @@ fn write_like_and_unknown_host_methods_are_method_not_found() {
 
 #[test]
 fn host_calls_are_rate_limited_per_worker() {
-    let h = with_assets(&["assets.read"]);
+    let h = with_assets(&["project.read"]);
     let mut limited = 0;
     for _ in 0..260 {
         let reply = host_call(&h, "host/getAsset", json!({"id": "a1"}));
@@ -667,7 +674,7 @@ fn oversized_host_responses_are_refused_without_breaking_the_worker() {
     let h = H::with(Options {
         bridge: FakeBridge {
             label_color_bytes: unnotator_worker::limits::HOST_RESPONSE_BYTES + 1,
-            ..FakeBridge::allowing(&["labels.read"])
+            ..FakeBridge::allowing(&["project.read"])
         },
         ..Options::default()
     });

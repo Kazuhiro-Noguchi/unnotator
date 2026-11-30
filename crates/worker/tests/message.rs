@@ -62,7 +62,7 @@ fn builders_produce_protocol_shapes() {
         response_ok(RequestId::Str("h1".into()), json!(null)),
         json!({"jsonrpc":"2.0","id":"h1","result":null})
     );
-    let e = WorkerError::permission_denied("assets.read");
+    let e = WorkerError::permission_denied("project.read");
     assert_eq!(
         response_err(Some(RequestId::Num(1)), &e)["error"]["code"],
         -33004

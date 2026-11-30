@@ -5,6 +5,7 @@
 //! どちらも Python 本体を取得しない（`UV_PYTHON_DOWNLOADS=never`）。見つからなければ、理由を返す。
 
 pub mod locate;
+pub mod remove;
 pub mod sync;
 
 use std::collections::HashMap;

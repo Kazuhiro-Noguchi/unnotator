@@ -11,6 +11,7 @@ pub mod query_commands;
 pub mod selftest;
 pub mod settings_commands;
 pub mod tree_commands;
+pub mod trust_commands;
 pub mod unno_protocol;
 
 #[cfg(test)]
@@ -39,6 +40,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::report_ready,
             selftest::report_selftest,
             extension_commands::extension_install,
+            extension_commands::extension_inspect,
             extension_commands::extension_remove,
             extension_commands::extension_list,
             extension_commands::extension_problems,
@@ -64,6 +66,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             extension_commands::ext_project_file_read,
             extension_commands::ext_project_file_write,
             extension_commands::ext_log,
+            extension_commands::ext_output_tail,
             extension_commands::devmode_get,
             extension_commands::devmode_set,
             extension_commands::devmode_add_folder,
@@ -78,6 +81,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             python_commands::python_stop,
             python_commands::python_log_tail,
             python_commands::python_set_policy,
+            python_commands::python_cancel_job,
             project_commands::project_open,
             project_commands::project_close,
             project_commands::project_save,
@@ -118,7 +122,12 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             settings_commands::settings_layer,
             settings_commands::settings_warnings,
             settings_commands::settings_reload,
-            settings_commands::extensions_check
+            settings_commands::extensions_check,
+            trust_commands::trust_status,
+            trust_commands::trust_set,
+            trust_commands::trust_list,
+            trust_commands::recommendations_dismissed,
+            trust_commands::recommendations_dismiss
         ])
         .events(collect_events![
             project_commands::ProjectChanged,
@@ -128,6 +137,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             settings_commands::SettingsChangedEvent,
             extension_commands::ExtensionsChanged,
             extension_commands::PermissionsChanged,
+            extension_commands::ExtensionOutputEvent,
             extension_commands::DevExtensionChanged,
             python_commands::PythonStateEvent,
             python_commands::PythonProgressEvent,

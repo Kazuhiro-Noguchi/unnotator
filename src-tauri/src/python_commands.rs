@@ -377,6 +377,19 @@ pub fn python_set_policy(py: State<'_, PythonRuntime>, deny_all: bool) {
     });
 }
 
+/// 要求のキャンセル（画面用の本体）。権限の確認は通さない。存在しない・終わった要求は、何もしない。
+pub fn cancel_job(manager: &WorkerManager, ext_id: &str, request_key: &str) {
+    manager.cancel(ext_id, request_key);
+}
+
+/// 利用者が自分の画面（ジョブの一覧）で、実行中の要求を取り消す。
+/// 拡張機能の経路（`ext_python_cancel`。`authorize_spawn` を通る）とは別。存在しない・終わった要求は、何もせず成功する。
+#[tauri::command]
+#[specta::specta]
+pub fn python_cancel_job(py: State<'_, PythonRuntime>, ext_id: String, request_key: String) {
+    cancel_job(py.manager(), &ext_id, &request_key);
+}
+
 /// 失敗したワーカーを、拡張機能の問題にする（問題ビューが表示する）。理由は、コードと詳細だけ
 /// （文言は持たない。011 が i18n で作る）。状態が戻れば、問題は消える。
 pub fn worker_problems(statuses: &[WorkerStatus]) -> Vec<ProblemDto> {
@@ -617,6 +630,204 @@ mod tests {
         store.grant(&entry_off, &["python.spawn".to_owned()]).expect("同意できる");
         let error = authorize_spawn(&registry_off, &store, ID).expect_err("拒否される");
         assert_eq!((error.code, reason(&error).as_str()), (PERMISSION_DENIED, "disabled"));
+    }
+
+    // ---- 同意が無いと何も動かない（011 T017・SC-003） ----
+
+    use std::sync::Mutex;
+    use unnotator_worker::host_bridge::{BridgeError, HostBridge};
+    use unnotator_worker::message::{
+        AssetRef, GetAssetParams, ListLabelsResult, QueryAnnotationsParams, QueryAnnotationsResult,
+    };
+
+    /// 呼ばれたら記録する、何も許さない橋。
+    #[derive(Default)]
+    struct DenyBridge {
+        calls: Mutex<u32>,
+    }
+
+    impl DenyBridge {
+        fn deny<T>(&self) -> Result<T, BridgeError> {
+            if let Ok(mut n) = self.calls.lock() {
+                *n += 1;
+            }
+            Err(BridgeError::PermissionDenied("none".to_owned()))
+        }
+    }
+
+    impl HostBridge for DenyBridge {
+        fn resolve_asset(&self, _: &str, _: GetAssetParams) -> Result<AssetRef, BridgeError> {
+            self.deny()
+        }
+        fn get_asset(&self, _: &str, _: GetAssetParams) -> Result<AssetRef, BridgeError> {
+            self.deny()
+        }
+        fn query_annotations(
+            &self,
+            _: &str,
+            _: QueryAnnotationsParams,
+        ) -> Result<QueryAnnotationsResult, BridgeError> {
+            self.deny()
+        }
+        fn list_labels(&self, _: &str) -> Result<ListLabelsResult, BridgeError> {
+            self.deny()
+        }
+        fn project_root(&self) -> Option<std::path::PathBuf> {
+            None
+        }
+        fn settings(&self, _: &str) -> serde_json::Map<String, Value> {
+            serde_json::Map::new()
+        }
+    }
+
+    /// 状態の通知を数える（ワーカーが動き出せば、必ず何か通知が出る）。
+    #[derive(Default)]
+    struct CountSink {
+        events: Mutex<u32>,
+    }
+
+    impl EventSink for CountSink {
+        fn on_state(&self, _: &WorkerStatus) {
+            if let Ok(mut n) = self.events.lock() {
+                *n += 1;
+            }
+        }
+        fn on_progress(&self, _: &str, _: &str, _: Option<f64>, _: Option<&str>) {}
+        fn on_job(&self, _: &str, _: &str, _: &str, _: JobPhase) {}
+    }
+
+    fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).expect("作れる");
+        for e in std::fs::read_dir(from).expect("読める").flatten() {
+            if e.file_name() == "__pycache__" || e.file_name() == ".venv" {
+                continue;
+            }
+            let target = to.join(e.file_name());
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                copy_dir(&e.path(), &target);
+            } else {
+                std::fs::copy(e.path(), &target).expect("写せる");
+            }
+        }
+    }
+
+    struct Rig {
+        dir: std::path::PathBuf,
+        registry: Registry,
+        entry: ExtensionEntry,
+        manager: WorkerManager,
+        sink: Arc<CountSink>,
+    }
+
+    /// `python.spawn` を宣言した拡張機能（`echo_worker` を `python/` に写す）と、偽の橋つきの管理。
+    fn rig(name: &str) -> Rig {
+        let dir = temp(name);
+        let ext_dir = dir.join("ext");
+        copy_dir(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../crates/worker/tests/fixtures/echo_worker"),
+            &ext_dir.join("python"),
+        );
+        std::fs::write(ext_dir.join("python/echo-config.json"), "{}").expect("書ける");
+        let manifest = json!({
+            "id": ID, "version": "1.0.0",
+            "engines": {"unnotator": "^0.0.1"}, "main": "dist/index.js", "contributes": {},
+            "permissions": ["python.spawn"],
+            "python": {"runner": "system", "module": "echo_worker", "project": "python"},
+        });
+        let raw = RawExtension::new(
+            ext_dir,
+            Origin::Installed,
+            Manifest::from_value(manifest).expect("マニフェストを読める"),
+        );
+        let registry = Registry::build(RegistryInput {
+            installed: &[raw],
+            state: &ExtensionsState::default(),
+            app_api_version: "0.0.1",
+        });
+        let entry = registry.entry(ID).expect("ある").clone();
+        let sink = Arc::new(CountSink::default());
+        let manager = WorkerManager::new(ManagerConfig {
+            paths: AppPaths::new(&dir.join("data"), &dir.join("cache")),
+            bridge: Arc::new(DenyBridge::default()),
+            events: sink.clone(),
+            clock: Arc::new(SystemClock),
+            search: SearchPaths::from_env(),
+            system_python: None,
+            app_version: "0.0.1".to_owned(),
+            locale: "ja".to_owned(),
+            tuning: Tuning::default(),
+        });
+        Rig { dir, registry, entry, manager, sink }
+    }
+
+    impl Rig {
+        /// `ext_python_request` と同じ順序（先に `authorize_spawn`、通ったときだけ管理へ渡す）。
+        fn request(&self, consent: &ConsentStore, key: &str) -> Result<Value, PythonError> {
+            let (permit, entry) = authorize_spawn(&self.registry, consent, ID)?;
+            let rx = self.manager.request(&permit, &entry, key.to_owned(), "echo", json!({"k": key}));
+            match rx.recv_timeout(std::time::Duration::from_secs(30)) {
+                Ok(Ok(value)) => Ok(value),
+                Ok(Err(e)) => Err(e.into()),
+                Err(e) => panic!("結果が来ない: {e}"),
+            }
+        }
+
+        /// 環境も、プロセスも、通知も、何も生まれていない。
+        fn assert_nothing_started(&self) {
+            assert!(self.manager.statuses().is_empty(), "ワーカーが作られた");
+            assert_eq!(*self.sink.events.lock().expect("ロック"), 0, "状態の通知が出た");
+            assert!(!self.dir.join("data/python").exists(), "環境・ログの置き場ができた");
+            assert!(!self.dir.join("cache/uv").exists());
+        }
+    }
+
+    // ---- 画面用のキャンセル（011 T062） ----
+
+    #[test]
+    fn cancel_job_needs_no_consent_and_is_a_no_op_for_unknown_or_finished_requests() {
+        let rig = rig("cancel-job");
+        // 拡張機能の経路は、同意が無ければ拒否される（変わらない）
+        let store = consent(&rig.dir);
+        let error = authorize_spawn(&rig.registry, &store, ID).expect_err("拒否される");
+        assert_eq!((error.code, reason(&error).as_str()), (PERMISSION_DENIED, "needs_consent"));
+        // 画面用は、同意を見ない。ワーカーが無くても、鍵が無くても成功し、何も起動しない
+        cancel_job(&rig.manager, ID, "no-such-key");
+        cancel_job(&rig.manager, "com.example.none", "k");
+        rig.assert_nothing_started();
+    }
+
+    #[test]
+    fn nothing_starts_while_the_consent_is_unanswered_or_refused() {
+        let rig = rig("nostart");
+        // 未回答
+        let store = consent(&rig.dir);
+        for n in 0..3 {
+            let error = rig.request(&store, &format!("k{n}")).expect_err("拒否される");
+            assert_eq!((error.code, reason(&error).as_str()), (PERMISSION_DENIED, "needs_consent"));
+        }
+        rig.assert_nothing_started();
+        // 拒否（同意の記録が無いままの再要求と同じ。何度でも拒否される）
+        let refused = consent(&rig.dir);
+        let error = rig.request(&refused, "again").expect_err("拒否される");
+        assert_eq!(error.code, PERMISSION_DENIED);
+        rig.assert_nothing_started();
+    }
+
+    #[test]
+    fn a_revoked_permission_is_refused_from_the_next_request() {
+        let rig = rig("revoke");
+        let mut store = consent(&rig.dir);
+        store.grant(&rig.entry, &["python.spawn".to_owned()]).expect("同意できる");
+        // 同意のあいだは動く（比較のため）
+        let value = rig.request(&store, "ok").expect("通る");
+        assert_eq!(value, json!({"k": "ok"}));
+        assert_eq!(rig.manager.statuses().len(), 1, "ワーカーが動いている");
+        // 取り消すと、次の要求から拒否される（ワーカーが動いたままでも、新しい要求は通らない）
+        store.revoke(ID, "1.0.0", &["python.spawn".to_owned()]).expect("取り消せる");
+        let error = rig.request(&store, "after").expect_err("拒否される");
+        assert_eq!((error.code, reason(&error).as_str()), (PERMISSION_DENIED, "needs_consent"));
+        rig.manager.stop_all();
     }
 
     fn status(ext_id: &str, state: WorkerState, reason: Option<WorkerReason>) -> WorkerStatus {

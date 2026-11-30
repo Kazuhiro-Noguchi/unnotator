@@ -51,9 +51,9 @@ fn store(tmp: &TempDir) -> ConsentStore {
 fn undeclared_permission_is_denied() {
     let tmp = TempDir::new();
     let consent = store(&tmp);
-    let e = entry(&["assets.read"]);
+    let e = entry(&["project.read"]);
     assert!(matches!(
-        gate::check_permission(&consent, &e, "annotations.write"),
+        gate::check_permission(&consent, &e, "project.write"),
         Err(GateError::Denied { .. })
     ));
 }
@@ -62,11 +62,11 @@ fn undeclared_permission_is_denied() {
 fn declared_but_not_consented_needs_consent() {
     let tmp = TempDir::new();
     let consent = store(&tmp);
-    let e = entry(&["assets.read", "network"]);
+    let e = entry(&["project.read", "network"]);
     assert_eq!(
-        gate::check_permission(&consent, &e, "assets.read"),
+        gate::check_permission(&consent, &e, "project.read"),
         Err(GateError::NeedsConsent {
-            permission: "assets.read".to_owned(),
+            permission: "project.read".to_owned(),
             warning: false
         })
     );
@@ -83,14 +83,14 @@ fn declared_but_not_consented_needs_consent() {
 fn consented_is_allowed_and_revoke_closes_it_again() {
     let tmp = TempDir::new();
     let mut consent = store(&tmp);
-    let e = entry(&["assets.read"]);
-    consent.grant(&e, &["assets.read".to_owned()]).unwrap();
-    assert_eq!(gate::check_permission(&consent, &e, "assets.read"), Ok(()));
+    let e = entry(&["project.read"]);
+    consent.grant(&e, &["project.read".to_owned()]).unwrap();
+    assert_eq!(gate::check_permission(&consent, &e, "project.read"), Ok(()));
     consent
-        .revoke(&e.id, &e.version, &["assets.read".to_owned()])
+        .revoke(&e.id, &e.version, &["project.read".to_owned()])
         .unwrap();
     assert!(matches!(
-        gate::check_permission(&consent, &e, "assets.read"),
+        gate::check_permission(&consent, &e, "project.read"),
         Err(GateError::NeedsConsent { .. })
     ));
 }
@@ -99,7 +99,7 @@ fn consented_is_allowed_and_revoke_closes_it_again() {
 fn unknown_permission_is_rejected() {
     let tmp = TempDir::new();
     let consent = store(&tmp);
-    let e = entry(&["assets.read"]);
+    let e = entry(&["project.read"]);
     assert_eq!(
         gate::check_permission(&consent, &e, "root.everything"),
         Err(GateError::UnknownPermission("root.everything".to_owned()))
@@ -110,10 +110,10 @@ fn unknown_permission_is_rejected() {
 fn a_disabled_extension_gets_nothing_even_with_consent() {
     let tmp = TempDir::new();
     let mut consent = store(&tmp);
-    let e = entry_with(&["assets.read"], true);
-    consent.grant(&e, &["assets.read".to_owned()]).unwrap();
+    let e = entry_with(&["project.read"], true);
+    consent.grant(&e, &["project.read".to_owned()]).unwrap();
     assert_eq!(
-        gate::check_permission(&consent, &e, "assets.read"),
+        gate::check_permission(&consent, &e, "project.read"),
         Err(GateError::Disabled)
     );
     assert_eq!(
@@ -126,7 +126,7 @@ fn a_disabled_extension_gets_nothing_even_with_consent() {
 fn methods_resolve_through_the_table() {
     let tmp = TempDir::new();
     let mut consent = store(&tmp);
-    let e = entry(&["assets.read", "annotations.write"]);
+    let e = entry(&["project.read"]);
     // 権限が要らないメソッドは、宣言も同意も要らない
     assert_eq!(gate::check_method(&consent, &e, "selection.get"), Ok(()));
     assert_eq!(gate::check_method(&consent, &e, "storage.set"), Ok(()));
@@ -135,11 +135,11 @@ fn methods_resolve_through_the_table() {
         gate::check_method(&consent, &e, "assets.get"),
         Err(GateError::NeedsConsent { .. })
     ));
-    consent.grant(&e, &["assets.read".to_owned()]).unwrap();
+    consent.grant(&e, &["project.read".to_owned()]).unwrap();
     assert_eq!(gate::check_method(&consent, &e, "assets.get"), Ok(()));
     // 宣言していない権限のメソッドは拒否
     assert!(matches!(
-        gate::check_method(&consent, &e, "labels.list"),
+        gate::check_method(&consent, &e, "export.writeFile"),
         Err(GateError::Denied { .. })
     ));
     // 表にないメソッドは拒否
@@ -153,15 +153,11 @@ fn methods_resolve_through_the_table() {
 fn commands_resolve_through_the_table_and_closed_ones_stay_closed() {
     let tmp = TempDir::new();
     let mut consent = store(&tmp);
-    let e = entry(&["annotations.write", "labels.write", "project.status"]);
+    let e = entry(&["project.write"]);
     consent
         .grant(
             &e,
-            &[
-                "annotations.write".to_owned(),
-                "labels.write".to_owned(),
-                "project.status".to_owned(),
-            ],
+            &["project.write".to_owned()],
         )
         .unwrap();
     assert_eq!(
@@ -304,9 +300,9 @@ fn table_covers_the_host_api_surface() {
 #[test]
 fn worker_methods_need_the_read_permissions() {
     for (method, permission) in [
-        ("host/getAsset", "assets.read"),
-        ("host/queryAnnotations", "annotations.read"),
-        ("host/listLabels", "labels.read"),
+        ("host/getAsset", "project.read"),
+        ("host/queryAnnotations", "project.read"),
+        ("host/listLabels", "project.read"),
     ] {
         assert_eq!(gate::required_for_worker_method(method), Ok(permission), "{method}");
     }
@@ -346,22 +342,23 @@ fn worker_method_checks_follow_declaration_consent_and_enabled() {
     let tmp = TempDir::new();
     let mut consent = store(&tmp);
     // 宣言していない
-    let e = entry(&["labels.read"]);
+    let other = entry(&["project.write"]);
     assert!(matches!(
-        gate::check_worker_method(&consent, &e, "host/getAsset"),
+        gate::check_worker_method(&consent, &other, "host/getAsset"),
         Err(GateError::Denied { .. })
     ));
+    let e = entry(&["project.read"]);
     // 宣言したが、同意が無い
     assert!(matches!(
         gate::check_worker_method(&consent, &e, "host/listLabels"),
         Err(GateError::NeedsConsent { .. })
     ));
     // 同意した
-    consent.grant(&e, &["labels.read".to_owned()]).unwrap();
+    consent.grant(&e, &["project.read".to_owned()]).unwrap();
     assert_eq!(gate::check_worker_method(&consent, &e, "host/listLabels"), Ok(()));
     // 有効でない拡張機能は、同意があっても何も許されない
-    let off = entry_with(&["labels.read"], true);
-    consent.grant(&off, &["labels.read".to_owned()]).unwrap();
+    let off = entry_with(&["project.read"], true);
+    consent.grant(&off, &["project.read".to_owned()]).unwrap();
     assert_eq!(
         gate::check_worker_method(&consent, &off, "host/listLabels"),
         Err(GateError::Disabled)

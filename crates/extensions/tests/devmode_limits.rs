@@ -53,8 +53,8 @@ fn all_methods() -> Vec<String> {
 fn every_host_api_method_has_the_same_verdict_for_dev_and_installed_extensions() {
     let tmp = TempDir::new();
     let consent = ConsentStore::open(&tmp.data_dir().join("permissions.json"));
-    let installed = entry(Origin::Installed, false, &["assets.read"]);
-    let dev = entry(Origin::Dev, true, &["assets.read"]);
+    let installed = entry(Origin::Installed, false, &["project.read"]);
+    let dev = entry(Origin::Dev, true, &["project.read"]);
     let methods = all_methods();
     assert!(methods.len() > 40, "表を読めている");
     for method in &methods {
@@ -68,12 +68,12 @@ fn every_host_api_method_has_the_same_verdict_for_dev_and_installed_extensions()
 fn a_dev_extension_still_needs_declaration_and_consent() {
     let tmp = TempDir::new();
     let mut consent = ConsentStore::open(&tmp.data_dir().join("permissions.json"));
-    let dev = entry(Origin::Dev, true, &["assets.read"]);
+    let dev = entry(Origin::Dev, true, &["project.read"]);
     // 宣言のない権限は、開発者モードでも拒否
     assert!(gate::check_method(&consent, &dev, "annotations.create").is_err());
     // 宣言していても、同意が無ければ通らない
     assert!(gate::check_method(&consent, &dev, "assets.get").is_err());
-    consent.grant(&dev, &["assets.read".to_owned()]).unwrap();
+    consent.grant(&dev, &["project.read".to_owned()]).unwrap();
     assert!(gate::check_method(&consent, &dev, "assets.get").is_ok());
     assert!(gate::check_method(&consent, &dev, "annotations.create").is_err());
 }
@@ -82,8 +82,8 @@ fn a_dev_extension_still_needs_declaration_and_consent() {
 fn every_command_has_the_same_verdict_for_dev_and_installed_extensions() {
     let tmp = TempDir::new();
     let consent = ConsentStore::open(&tmp.data_dir().join("permissions.json"));
-    let installed = entry(Origin::Installed, false, &["annotations.write"]);
-    let dev = entry(Origin::Dev, true, &["annotations.write"]);
+    let installed = entry(Origin::Installed, false, &["project.write"]);
+    let dev = entry(Origin::Dev, true, &["project.write"]);
     for name in [
         "create_annotation",
         "update_annotation",

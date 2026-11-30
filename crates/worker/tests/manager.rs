@@ -76,7 +76,7 @@ fn manager(dir: &Path) -> (WorkerManager, Arc<Recorder>) {
     let paths = AppPaths::new(&dir.join("data"), &dir.join("cache"));
     let manager = WorkerManager::new(ManagerConfig {
         paths,
-        bridge: Arc::new(FakeBridge::allowing(&["assets.read"])),
+        bridge: Arc::new(FakeBridge::allowing(&["project.read"])),
         events: recorder.clone(),
         clock: Arc::new(SystemClock),
         search: SearchPaths::from_env(),

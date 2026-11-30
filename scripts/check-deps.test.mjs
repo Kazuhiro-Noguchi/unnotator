@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   checkDirectVersions,
+  checkExtensionsPortSource,
   checkFrameRuntimeSource,
   checkMetadata,
   checkPreviewSource,
@@ -211,6 +212,45 @@ describe("checkProjectDataSource（008: 画面は ipc を直接 import せず、
       checkProjectDataSource("src/shell/labels/X.test.tsx", value),
     ).toEqual([]);
     expect(checkProjectDataSource("src/shell/explorer/X.ts", value)).toEqual(
+      [],
+    );
+  });
+});
+
+describe("checkExtensionsPortSource（011: 拡張機能の画面は ipc を直接 import せず、port.ts を通す）", () => {
+  const value = `import { commands } from "../../ipc";\ncommands.pythonSetPolicy();`;
+
+  it("extensions・trust・panel が ipc から値を import したら、検出する", () => {
+    for (const dir of ["extensions", "trust", "panel"]) {
+      expect(
+        checkExtensionsPortSource(`src/shell/${dir}/X.tsx`, value).length,
+      ).toBeGreaterThan(0);
+    }
+    expect(
+      checkExtensionsPortSource("src/shell/trust/store.ts", value).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("port.ts だけは、ipc を使える", () => {
+    expect(
+      checkExtensionsPortSource("src/shell/extensions/port.ts", value),
+    ).toEqual([]);
+  });
+
+  it("型の import は、許す", () => {
+    expect(
+      checkExtensionsPortSource(
+        "src/shell/panel/X.tsx",
+        `import type { Foo } from "../../ipc";`,
+      ),
+    ).toEqual([]);
+  });
+
+  it("テストファイルと、対象外のフォルダーは検査しない", () => {
+    expect(
+      checkExtensionsPortSource("src/shell/trust/X.test.tsx", value),
+    ).toEqual([]);
+    expect(checkExtensionsPortSource("src/shell/explorer/X.ts", value)).toEqual(
       [],
     );
   });

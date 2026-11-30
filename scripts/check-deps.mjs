@@ -158,6 +158,27 @@ export function checkProjectDataSource(file, source) {
   return problems;
 }
 
+/**
+ * 011: 拡張機能の画面・ストア（`src/shell/{extensions,trust,panel}/`）は、`ipc` から値を直接 import しない。
+ * `src/shell/extensions/port.ts` だけが例外。型の import は許す。
+ */
+export function checkExtensionsPortSource(file, source) {
+  if (/\.test\.(ts|tsx)$/.test(file)) return [];
+  if (!/^src\/shell\/(extensions|trust|panel)\//.test(file)) return [];
+  if (file === "src/shell/extensions/port.ts") return [];
+  const problems = [];
+  const importPattern =
+    /import\s+(type\s+)?[^;]*?from\s+["']((?:\.\.?\/)+ipc(?:\/[^"']*)?)["']/gs;
+  for (const match of source.matchAll(importPattern)) {
+    if (!match[1]) {
+      problems.push(
+        `${file}: 画面・ストアは ipc から値を import できない（src/shell/extensions/port.ts を通す）`,
+      );
+    }
+  }
+  return problems;
+}
+
 /** 009: 枠の中の起動用コード（`packages/frame-runtime/`）は、本体の TS（`src/`）に依存しない。 */
 export function checkFrameRuntimeSource(file, source) {
   if (!file.startsWith("packages/frame-runtime/")) return [];
@@ -237,6 +258,11 @@ function main() {
       fileURLToPath(new URL("..", import.meta.url)),
       "src/shell",
       checkProjectDataSource,
+    ),
+    ...walkSource(
+      fileURLToPath(new URL("..", import.meta.url)),
+      "src/shell",
+      checkExtensionsPortSource,
     ),
     ...walkSource(
       fileURLToPath(new URL("..", import.meta.url)),

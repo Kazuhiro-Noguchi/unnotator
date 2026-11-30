@@ -3,6 +3,16 @@ import { createSignal } from "solid-js";
 
 export const [paletteOpen, setPaletteOpen] = createSignal(false);
 export const [settingsOpen, setSettingsOpen] = createSignal(false);
+/** 設定画面で最初に開くページ（`openSettingsPage` が入れ、設定画面が受け取って空に戻す）。 */
+export const [settingsPageRequest, setSettingsPageRequest] = createSignal<
+  string | null
+>(null);
+
+/** 設定画面を、指定のページで開く（開いていれば、そのページへ移る）。 */
+export function openSettingsPage(page: string): void {
+  setSettingsPageRequest(page);
+  setSettingsOpen(true);
+}
 export const [aboutOpen, setAboutOpen] = createSignal(false);
 export const [backstageOpen, setBackstageOpen] = createSignal(false);
 export const [schemaOpen, setSchemaOpen] = createSignal(false);

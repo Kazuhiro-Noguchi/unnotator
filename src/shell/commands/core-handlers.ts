@@ -6,6 +6,8 @@ import type { CommandRegistry } from "./registry";
 export interface LayoutControls {
   toggle: (region: "primarySidebar" | "secondarySidebar" | "bottom") => void;
   showPrimarySidebarView: (view: string) => void;
+  /** ボトムパネルを開き、そのビュー（`output`・`jobs`・`problems`）を選ぶ。 */
+  showBottomView: (view: string) => void;
 }
 
 export interface AppearanceControls {
@@ -21,6 +23,8 @@ export interface CoreHandlerDeps {
   openPalette: () => void;
   openSettings: () => void;
   openAbout: () => void;
+  /** 設定画面を開き、そのページ（例: `advanced`）を選ぶ。 */
+  openSettingsPage: (page: string) => void;
 }
 
 export function provideCoreHandlers(deps: CoreHandlerDeps): Disposable {
@@ -40,6 +44,9 @@ export function provideCoreHandlers(deps: CoreHandlerDeps): Disposable {
   provide("core.palette.open", () => deps.openPalette());
   provide("core.app.settings", () => deps.openSettings());
   provide("core.app.about", () => deps.openAbout());
+  // 011: パレットだけ（リボンには出さない）。
+  provide("core.extensions.devMode", () => deps.openSettingsPage("advanced"));
+  provide("core.extensions.pythonJobs", () => layout.showBottomView("jobs"));
 
   provide("core.view.primarySidebar.toggle", () =>
     layout.toggle("primarySidebar"),

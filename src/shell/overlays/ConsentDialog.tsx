@@ -1,18 +1,9 @@
 import { For, Show } from "solid-js";
-import { format, type MessageKey, t as translate } from "../../i18n";
+import { format } from "../../i18n";
+import { PermissionRow } from "../extensions/PermissionRow";
 import { useT } from "../solid";
 import { consentRequest } from "./consent";
 import { Dialog } from "./Dialog";
-
-/** 権限の説明。表にない権限は、名前をそのまま出す（拡張機能が文言を指定することはできない）。 */
-function describe(permission: string): string {
-  const key = `host.permission.${permission}` as MessageKey;
-  try {
-    return translate(key) ?? permission;
-  } catch {
-    return permission;
-  }
-}
 
 /** 拡張機能が未同意の権限を使おうとしたときの確認。描くのはホストで、文言はホストが決める。 */
 export function ConsentDialog() {
@@ -28,12 +19,10 @@ export function ConsentDialog() {
           <ul class="consent-list">
             <For each={request().permissions}>
               {(item) => (
-                <li classList={{ "consent-warning": item.warning }}>
-                  <span>{describe(item.permission)}</span>
-                  <Show when={item.warning}>
-                    <small>{t("host.consent.warning")}</small>
-                  </Show>
-                </li>
+                <PermissionRow
+                  permission={item.permission}
+                  risk={item.risk ?? (item.warning ? "network" : "normal")}
+                />
               )}
             </For>
           </ul>

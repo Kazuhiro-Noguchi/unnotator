@@ -85,6 +85,11 @@ export interface ExtensionHost {
   /** 起動時: 一覧を読み、`onStartup` の拡張機能を有効にする。 */
   startup(): Promise<void>;
   trigger(event: string): Promise<void>;
+  /** 制限モードの入り切り（`ActivationManager.setRestricted`）。 */
+  setRestricted(on: boolean): void;
+  /** 制限のために止めた起動の件数（拡張機能 ID ごと）。 */
+  blockedCounts(): ReadonlyMap<string, number>;
+  onDidChangeBlocked(listener: () => void): { dispose(): void };
   /** プロジェクトを閉じる・アプリを終えるとき。 */
   shutdown(options?: { timeoutMs?: number }): Promise<void>;
 }
@@ -400,6 +405,9 @@ export function createExtensionHost(deps: ExtensionHostDeps): ExtensionHost {
       await manager.trigger("onStartup");
     },
     trigger: (event) => manager.trigger(event),
+    setRestricted: (on) => manager.setRestricted(on),
+    blockedCounts: () => manager.blockedCounts(),
+    onDidChangeBlocked: (listener) => manager.onDidChangeBlocked(listener),
     shutdown: (options) => {
       stopMonitor();
       return manager.deactivateAll({

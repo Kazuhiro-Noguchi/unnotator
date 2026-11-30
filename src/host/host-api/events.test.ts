@@ -52,7 +52,7 @@ describe("ChangeSet → ChangeEvent", () => {
 });
 
 describe("通知の配り先", () => {
-  function setup(granted: string[] = ["annotations.read", "labels.read"]) {
+  function setup(granted: string[] = ["project.read"]) {
     return createChangeBridge({
       allowed: async (_id, permission) => granted.includes(permission),
     });
@@ -108,8 +108,8 @@ describe("通知の配り先", () => {
     expect(shell).not.toHaveBeenCalled();
   });
 
-  it("annotations.read が無い拡張機能には、アノテーションの変更を届けない", async () => {
-    const bridge = setup(["labels.read"]);
+  it("project.read が無い拡張機能には、アノテーションの変更を届けない", async () => {
+    const bridge = setup(["project.write"]);
     const frame = vi.fn();
     bridge.attach("com.example.a", frame);
     bridge.publish(set([{ entity: "annotation", id: "n1", kind: "created" }]));
@@ -127,7 +127,7 @@ describe("通知の配り先", () => {
   });
 
   it("ラベル・属性スキーマの変更は labels.change として、labels.read のある枠へ届く", async () => {
-    const bridge = setup(["labels.read"]);
+    const bridge = setup(["project.read"]);
     const frame = vi.fn();
     bridge.attach("com.example.a", frame);
     bridge.publish(set([{ entity: "label", id: "l1", kind: "updated" }]));

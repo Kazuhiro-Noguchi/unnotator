@@ -27,10 +27,14 @@ describe("createMetrics（FR-023）", () => {
   it("50 ms を超える呼び出しは、遅い呼び出しとして数え、警告として通知する", () => {
     const onSlow = vi.fn();
     const m = createMetrics({ onSlow });
-    m.recordCall("a.b", "assets.read", SLOW_CALL_MS, true);
+    m.recordCall("a.b", "project.read", SLOW_CALL_MS, true);
     expect(onSlow).not.toHaveBeenCalled();
-    m.recordCall("a.b", "assets.read", SLOW_CALL_MS + 1, true);
-    expect(onSlow).toHaveBeenCalledWith("a.b", "assets.read", SLOW_CALL_MS + 1);
+    m.recordCall("a.b", "project.read", SLOW_CALL_MS + 1, true);
+    expect(onSlow).toHaveBeenCalledWith(
+      "a.b",
+      "project.read",
+      SLOW_CALL_MS + 1,
+    );
     expect(m.snapshot()["a.b"]?.slowCalls).toBe(1);
   });
 

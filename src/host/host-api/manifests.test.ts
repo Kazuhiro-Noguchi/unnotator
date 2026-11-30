@@ -4,7 +4,7 @@ import { createManifestIndex, parseManifest } from "./manifests";
 const manifest = JSON.stringify({
   id: "com.example.a",
   version: "1.0.0",
-  permissions: ["assets.read", 3],
+  permissions: ["project.read", 3],
   extensionDependencies: { "com.example.base": "^1.0.0" },
   contributes: {
     commands: [{ id: "run", title: "x" }, { nope: 1 }],
@@ -17,7 +17,7 @@ const manifest = JSON.stringify({
 describe("マニフェストの解析", () => {
   it("権限・依存・宣言した名前・設定のキーを取り出す", () => {
     const facts = parseManifest({ id: "com.example.a", manifest });
-    expect(facts?.permissions).toEqual(["assets.read"]);
+    expect(facts?.permissions).toEqual(["project.read"]);
     expect(facts?.extensionDependencies).toEqual(["com.example.base"]);
     expect(facts?.contributes.commands).toEqual(["run"]);
     expect(facts?.contributes.annotationTypes).toEqual(["rect"]);

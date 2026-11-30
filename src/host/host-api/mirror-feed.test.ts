@@ -33,9 +33,7 @@ describe("写しの最初の値（snapshot）", () => {
       "tools.active": "com.example.a/pen",
       settings: { "a.size": 3 },
     });
-    const all = await setup(["labels.read", "assets.read"]).feed.snapshot(
-      "com.example.a",
-    );
+    const all = await setup(["project.read"]).feed.snapshot("com.example.a");
     expect(all["labels.active"]).toEqual(label);
     expect(all["assets.current"]).toEqual(target);
   });
@@ -48,7 +46,7 @@ describe("写しの最初の値（snapshot）", () => {
 
 describe("差分の押し込み（attach）", () => {
   it("状態が変わるたびに、キーごとの ev を押し込む", async () => {
-    const { state, feed } = setup(["labels.read"]);
+    const { state, feed } = setup(["project.read"]);
     const emit = vi.fn();
     feed.attach("com.example.a", emit);
     state.set("selection", ["n2", "n3"]);

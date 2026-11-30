@@ -53,7 +53,7 @@ describe("権限の表", () => {
   });
 
   it("requiredPermission: 権限が要るもの・要らないもの・表にないもの", () => {
-    expect(requiredPermission("annotations.create")).toBe("annotations.write");
+    expect(requiredPermission("annotations.create")).toBe("project.write");
     expect(requiredPermission("selection.get")).toBeNull();
     expect(requiredPermission("nope.nope")).toBeUndefined();
   });
@@ -74,7 +74,7 @@ describe("権限の確認", () => {
   });
 
   it("宣言なし（denied）は、ダイアログを出さずに PermissionDenied", async () => {
-    const { gate, deps } = setup({ "annotations.write": "denied" });
+    const { gate, deps } = setup({ "project.write": "denied" });
     await expect(
       gate.authorize(ID, "annotations.create"),
     ).rejects.toBeInstanceOf(HostApiError);
@@ -82,49 +82,49 @@ describe("権限の確認", () => {
   });
 
   it("同意済みは、そのまま通る", async () => {
-    const { gate, deps } = setup({ "assets.read": "allowed" });
+    const { gate, deps } = setup({ "project.read": "allowed" });
     await gate.authorize(ID, "assets.get");
     expect(deps.ask).not.toHaveBeenCalled();
   });
 
   it("未同意: ダイアログで許可すると同意が保存され、通る。次からは聞かない", async () => {
-    const { gate, deps } = setup({ "assets.read": "needs_consent" });
+    const { gate, deps } = setup({ "project.read": "needs_consent" });
     await gate.authorize(ID, "assets.get");
     expect(deps.ask).toHaveBeenCalledTimes(1);
     expect(deps.ask).toHaveBeenCalledWith({
       extId: ID,
-      permissions: [{ permission: "assets.read", warning: false }],
+      permissions: [{ permission: "project.read", warning: false }],
     });
-    expect(deps.consent).toHaveBeenCalledWith(ID, ["assets.read"]);
+    expect(deps.consent).toHaveBeenCalledWith(ID, ["project.read"]);
     await gate.authorize(ID, "assets.read");
     expect(deps.ask).toHaveBeenCalledTimes(1);
   });
 
   it("未同意: 許可して同意を保存したあとに onGranted が呼ばれる。許可済み・拒否では呼ばれない", async () => {
     const onGranted = vi.fn();
-    const t = setup({ "assets.read": "needs_consent" });
+    const t = setup({ "project.read": "needs_consent" });
     const gate = createPermissionGate({ ...t.deps, onGranted });
-    await gate.requirePermission(ID, "assets.read");
+    await gate.requirePermission(ID, "project.read");
     expect(onGranted).toHaveBeenCalledTimes(1);
-    expect(onGranted).toHaveBeenCalledWith(ID, "assets.read");
+    expect(onGranted).toHaveBeenCalledWith(ID, "project.read");
     expect(t.deps.consent).toHaveBeenCalledTimes(1);
-    await gate.requirePermission(ID, "assets.read");
+    await gate.requirePermission(ID, "project.read");
     expect(onGranted).toHaveBeenCalledTimes(1);
 
     const refused = vi.fn();
-    const r = setup({ "assets.read": "needs_consent" }, false);
+    const r = setup({ "project.read": "needs_consent" }, false);
     const refusedGate = createPermissionGate({
       ...r.deps,
       onGranted: refused,
     });
     await expect(
-      refusedGate.requirePermission(ID, "assets.read"),
+      refusedGate.requirePermission(ID, "project.read"),
     ).rejects.toBeInstanceOf(HostApiError);
     expect(refused).not.toHaveBeenCalled();
   });
 
   it("未同意: 拒否すると PermissionDenied で、同意は保存されない。同じ権限は続けて聞かない", async () => {
-    const { gate, deps } = setup({ "assets.read": "needs_consent" }, false);
+    const { gate, deps } = setup({ "project.read": "needs_consent" }, false);
     await expect(gate.authorize(ID, "assets.get")).rejects.toMatchObject({
       code: "PermissionDenied",
     });
@@ -136,7 +136,7 @@ describe("権限の確認", () => {
   });
 
   it("拒否のあと、同意を取り消された・付け直された（forget）ら、もう一度聞く", async () => {
-    const { gate, deps } = setup({ "assets.read": "needs_consent" }, false);
+    const { gate, deps } = setup({ "project.read": "needs_consent" }, false);
     await expect(gate.authorize(ID, "assets.get")).rejects.toBeDefined();
     gate.forget(ID);
     await expect(gate.authorize(ID, "assets.get")).rejects.toBeDefined();
@@ -144,16 +144,16 @@ describe("権限の確認", () => {
   });
 
   it("同意のあと取り消す（revoke）と、次の呼び出しでもう一度聞く", async () => {
-    const { gate, deps, state } = setup({ "assets.read": "needs_consent" });
+    const { gate, deps, state } = setup({ "project.read": "needs_consent" });
     await gate.authorize(ID, "assets.get");
-    state["assets.read"] = "needs_consent"; // Rust 側で取り消した
+    state["project.read"] = "needs_consent"; // Rust 側で取り消した
     gate.forget(ID);
     await gate.authorize(ID, "assets.get");
     expect(deps.ask).toHaveBeenCalledTimes(2);
   });
 
   it("同時に同じ権限を求められても、ダイアログは 1 つだけ", async () => {
-    const { gate, deps } = setup({ "assets.read": "needs_consent" });
+    const { gate, deps } = setup({ "project.read": "needs_consent" });
     await Promise.all([
       gate.authorize(ID, "assets.get"),
       gate.authorize(ID, "assets.read"),

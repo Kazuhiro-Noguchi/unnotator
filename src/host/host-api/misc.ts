@@ -145,6 +145,24 @@ function pythonHostError(error: unknown): unknown {
   );
 }
 
+type PythonFailureListener = (extId: string, data: unknown) => void;
+const pythonFailureListeners = new Set<PythonFailureListener>();
+
+/** Python 要求の失敗応答（`details.data`）の購読口。シェルが `reason == "start_blocked"` を「問題」にするために使う。 */
+export function onPythonRequestFailed(
+  listener: PythonFailureListener,
+): () => void {
+  pythonFailureListeners.add(listener);
+  return () => void pythonFailureListeners.delete(listener);
+}
+
+function notifyPythonFailure(extId: string, error: unknown): void {
+  if (!(error instanceof HostApiError)) return;
+  const data = (error.details as { data?: unknown } | undefined)?.data;
+  if (data === undefined) return;
+  for (const listener of [...pythonFailureListeners]) listener(extId, data);
+}
+
 function clip(text: string, max: number): string {
   return text.length > max ? text.slice(0, max) : text;
 }
@@ -441,7 +459,9 @@ export function createMiscHandlers(): Handlers {
         );
         return JSON.parse(text) as unknown;
       } catch (error) {
-        throw pythonHostError(error);
+        const failure = pythonHostError(error);
+        notifyPythonFailure(ctx.extId, failure);
+        throw failure;
       }
     },
     "python.readBlob": async (ctx, a) => {

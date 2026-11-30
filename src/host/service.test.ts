@@ -288,3 +288,46 @@ describe("失敗の隔離（US5）", () => {
     expect(host.manager.state("a.bad").status).toBe("disabled");
   });
 });
+
+describe("制限モードの門（ExtensionHost）", () => {
+  it("startup の onStartup は制限中は起動せず、件数が読める。制限を解いて trigger すれば起動する", async () => {
+    const t = setup([info("a.start", { activationEvents: ["onStartup"] })]);
+    t.host.setRestricted(true);
+    await t.host.startup();
+    expect(t.container.querySelectorAll("iframe")).toHaveLength(0);
+    expect(t.host.manager.state("a.start").status).toBe("inactive");
+    expect(t.host.blockedCounts().get("a.start")).toBe(1);
+    const seen = vi.fn();
+    t.host.onDidChangeBlocked(seen);
+    t.host.setRestricted(false);
+    expect(seen).toHaveBeenCalled();
+    const p = t.host.trigger("onStartup");
+    await tick();
+    t.loadFrames();
+    await p;
+    expect(t.host.manager.state("a.start").status).toBe("active");
+  });
+
+  it("制限中の onCommand は通る", async () => {
+    const t = setup([
+      info("a.lazy", { activationEvents: ["onCommand:a.lazy.run"] }),
+    ]);
+    t.host.setRestricted(true);
+    await t.host.startup();
+    const p = t.host.trigger("onCommand:a.lazy.run");
+    await tick();
+    t.loadFrames();
+    await p;
+    expect(t.host.manager.state("a.lazy").status).toBe("active");
+  });
+
+  it("explicit なしの manager.activate（background・item-source の経路）は制限中は止まる", async () => {
+    const t = setup([info("a.lazy", {})]);
+    await t.host.startup();
+    t.host.setRestricted(true);
+    await t.host.manager.activate("a.lazy");
+    expect(t.host.manager.state("a.lazy").status).toBe("inactive");
+    expect(t.host.blockedCounts().get("a.lazy")).toBe(1);
+    expect(t.container.querySelectorAll("iframe")).toHaveLength(0);
+  });
+});

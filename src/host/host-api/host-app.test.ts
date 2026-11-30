@@ -7,7 +7,7 @@ import { fakeIpc } from "./test-support";
 
 const manifest = JSON.stringify({
   id: "com.example.a",
-  permissions: ["labels.read", "assets.read"],
+  permissions: ["project.read"],
   contributes: {
     settings: { properties: { "a.size": { type: "number" } } },
   },
@@ -50,7 +50,7 @@ const tick = () => new Promise<void>((r) => setTimeout(r, 0));
 
 describe("Host API の本体（host-app）", () => {
   it("handle: 権限の門を通って各部へ（宣言のない権限は PermissionDenied）", async () => {
-    const t = setup((p) => (p === "annotations.read" ? "denied" : "allowed"));
+    const t = setup((p) => (p === "project.read" ? "denied" : "allowed"));
     await expect(
       t.app.handle({ extId: "com.example.a", m: "annotations.query", a: [{}] }),
     ).rejects.toMatchObject({ code: "PermissionDenied" });
@@ -58,7 +58,7 @@ describe("Host API の本体（host-app）", () => {
 
   it("権限を許可した直後に、その拡張機能の枠へ写しを送り直す（選択済みのアセットが見える）", async () => {
     let assetsRead: "allowed" | "needs_consent" = "needs_consent";
-    const t = setup((p) => (p === "assets.read" ? assetsRead : "allowed"));
+    const t = setup((p) => (p === "project.read" ? assetsRead : "allowed"));
     t.ipc.consent = vi.fn(async () => {
       assetsRead = "allowed";
     });
@@ -72,7 +72,7 @@ describe("Host API の本体（host-app）", () => {
       expect.objectContaining({ id: "asset-1" }),
     );
     emit.mockClear();
-    await t.app.gate.requirePermission("com.example.a", "assets.read");
+    await t.app.gate.requirePermission("com.example.a", "project.read");
     await tick();
     expect(emit).toHaveBeenCalledWith(
       "assets.current",

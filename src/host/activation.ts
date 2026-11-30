@@ -124,12 +124,30 @@ type Listener = (id: string, state: RuntimeState) => void;
 
 const DEACTIVATE_TIMEOUT_MS = 5000;
 
+/** 制限中でも通す活性化イベント（`onExport`・`onImport` は完全一致、`onCommand:` は接頭辞）。 */
+function isExplicitEvent(event: string): boolean {
+  return (
+    event === "onExport" ||
+    event === "onImport" ||
+    event.startsWith("onCommand:")
+  );
+}
+
+export interface ActivateOptions {
+  retry?: boolean;
+  /** 利用者の操作による起動。制限中でも通す。 */
+  explicit?: boolean;
+}
+
 export class ActivationManager {
   readonly registrations = new Registrations();
   private readonly descriptors = new Map<string, ExtensionDescriptor>();
   private readonly states = new Map<string, RuntimeState>();
   private readonly inFlight = new Map<string, Promise<void>>();
   private readonly listeners = new Set<Listener>();
+  private isRestricted = false;
+  private readonly blocked = new Map<string, number>();
+  private readonly blockedListeners = new Set<() => void>();
 
   constructor(private readonly deps: ActivationDeps) {}
 
@@ -156,16 +174,59 @@ export class ActivationManager {
     return { dispose: () => void this.listeners.delete(listener) };
   }
 
+  get restricted(): boolean {
+    return this.isRestricted;
+  }
+
+  /**
+   * 制限モードの入り切り。切り替えると、止めた件数は 0 に戻る。
+   * 止めていた起動は自動では走らない（解いたあとの `onStartup` は呼び出し側が `trigger` する）。
+   * 制限に入るときの `deactivateAll` も呼び出し側が呼ぶ。
+   */
+  setRestricted(on: boolean): void {
+    if (this.isRestricted === on) return;
+    this.isRestricted = on;
+    this.blocked.clear();
+    this.emitBlocked();
+  }
+
+  /** 制限のために止めた起動の件数（拡張機能 ID ごと）。 */
+  blockedCounts(): ReadonlyMap<string, number> {
+    return new Map(this.blocked);
+  }
+
+  onDidChangeBlocked(listener: () => void): Disposable {
+    this.blockedListeners.add(listener);
+    return { dispose: () => void this.blockedListeners.delete(listener) };
+  }
+
+  private emitBlocked(): void {
+    for (const listener of [...this.blockedListeners]) listener();
+  }
+
+  private block(id: string): void {
+    this.blocked.set(id, (this.blocked.get(id) ?? 0) + 1);
+    this.emitBlocked();
+  }
+
   /** 活性化イベントに一致する拡張機能を、依存順に有効にする。 */
   async trigger(event: string): Promise<void> {
     const targets = [...this.descriptors.values()].filter(
       (d) => d.enabled && d.activationEvents.includes(event),
     );
-    await Promise.all(targets.map((d) => this.activate(d.id)));
+    const explicit = isExplicitEvent(event);
+    await Promise.all(targets.map((d) => this.activate(d.id, { explicit })));
   }
 
   /** 有効にする。同時に何度呼んでも 1 回。失敗は状態に残り、例外は投げない。 */
-  async activate(id: string, options: { retry?: boolean } = {}): Promise<void> {
+  async activate(id: string, options: ActivateOptions = {}): Promise<void> {
+    if (this.isRestricted && options.explicit !== true) {
+      const d = this.descriptors.get(id);
+      if (d?.enabled && this.states.get(id)?.status !== "active") {
+        this.block(id);
+      }
+      return;
+    }
     if (options.retry && this.states.get(id)?.status === "failed") {
       this.states.delete(id);
     }

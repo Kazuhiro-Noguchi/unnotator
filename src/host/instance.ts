@@ -23,6 +23,7 @@ import {
   statusStore,
   views,
 } from "../shell/services";
+import { withRisk } from "./consent-risk";
 import { createContributesSync } from "./contributes";
 import { createHostApp } from "./host-api/host-app";
 import { realHostIpc } from "./host-api/ipc";
@@ -112,7 +113,7 @@ export const hostApp = createHostApp({
   manifests,
   locale: () => detectLanguage(),
   nameOf: displayName,
-  ask: (prompt) => askConsent(prompt),
+  ask: (prompt) => askConsent(withRisk(prompt)),
   registrations: () => extensionHost.manager.registrations,
   selection: {
     port: selection,

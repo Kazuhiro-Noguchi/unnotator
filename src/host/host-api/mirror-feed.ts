@@ -29,8 +29,8 @@ const EMPTY: Record<MirrorKey, unknown> = {
 
 /** 値を読むのに要る権限。 */
 const REQUIRES: Partial<Record<MirrorKey, string>> = {
-  "labels.active": "labels.read",
-  "assets.current": "assets.read",
+  "labels.active": "project.read",
+  "assets.current": "project.read",
 };
 
 function pick(all: unknown, keys: string[]): Record<string, unknown> {

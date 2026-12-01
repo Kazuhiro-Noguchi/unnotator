@@ -50,6 +50,7 @@ fn the_core_key_table_has_the_documented_names_types_and_defaults() {
             // 画面の設定（006）。
             "ui.theme",
             "ui.language",
+            "ui.logLevel",
             "ui.layout",
             "ui.quickAccess",
             "ui.keybindings",

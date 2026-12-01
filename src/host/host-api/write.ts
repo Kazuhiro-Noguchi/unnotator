@@ -146,7 +146,7 @@ export function createWriteHandlers(): WriteApi {
 
   /** 部分更新のために、現在の値を読む（読み取りの権限を、ここで確かめる）。 */
   async function needRead(ctx: Ctx): Promise<void> {
-    await ctx.deps.gate.requirePermission(ctx.extId, "annotations.read");
+    await ctx.deps.gate.requirePermission(ctx.extId, "project.read");
   }
 
   async function removeAll(

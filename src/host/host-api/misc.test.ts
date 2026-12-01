@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { Registrations } from "../activation";
 import { createManifestIndex } from "./manifests";
+import { onPythonRequestFailed } from "./misc";
 import { fakeShell, gateAllowing, setup } from "./test-support";
 
 const EXT = "com.example.a";
@@ -437,6 +438,24 @@ describe("python.request", () => {
     await expect(call("python.request", ["m", {}])).rejects.toMatchObject({
       code: "PermissionDenied",
     });
+  });
+
+  it("失敗応答の data を購読口へ渡す（start_blocked を問題にするため）", async () => {
+    const pythonRequest = vi.fn(async () => {
+      throw {
+        code: -33001,
+        message: "blocked",
+        data_json: '{"reason":"start_blocked"}',
+      };
+    });
+    const { call } = miscSetup({ ipc: { pythonRequest } });
+    const seen: [string, unknown][] = [];
+    const off = onPythonRequestFailed((id, data) => seen.push([id, data]));
+    await expect(call("python.request", ["m", {}])).rejects.toMatchObject({
+      code: "PythonUnavailable",
+    });
+    off();
+    expect(seen).toEqual([[EXT, { reason: "start_blocked" }]]);
   });
 
   it("枠が付けた鍵を、拡張機能 ID つきの要求の鍵にする", async () => {

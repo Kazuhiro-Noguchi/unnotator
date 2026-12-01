@@ -48,12 +48,35 @@ struct Inner {
     size: u64,
 }
 
+/// ログの 1 行を、ファイルに加えて受け取る口（アプリが、「出力」に流すために使う）。
+/// ワーカーの動作を止めないよう、呼ばれた先では待たない・失敗させない。
+pub trait LogTap: Send + Sync {
+    /// `level` が無いもの（標準エラー・uv の出力）は `None`。`at_ms` は UNIX エポックからのミリ秒。
+    fn line(
+        &self,
+        ext_id: &str,
+        source: LogSource,
+        level: Option<LogLevel>,
+        at_ms: u64,
+        text: &str,
+    );
+}
+
+impl LogSource {
+    /// 出力の「出どころ」の文字（`stderr` / `log` / `uv`）。
+    pub fn name(self) -> &'static str {
+        self.as_str()
+    }
+}
+
 pub struct WorkerLog {
     path: PathBuf,
     file_bytes: u64,
     keep: usize,
     clock: Arc<dyn Clock>,
     inner: Mutex<Inner>,
+    /// 1 行ごとに、拡張機能の ID つきで知らせる先。
+    tap: Mutex<Option<(String, Arc<dyn LogTap>)>>,
 }
 
 impl WorkerLog {
@@ -79,7 +102,16 @@ impl WorkerLog {
             keep,
             clock,
             inner: Mutex::new(Inner { file: None, size }),
+            tap: Mutex::new(None),
         })
+    }
+
+    /// 1 行ごとに知らせる先を決める（拡張機能の ID つき）。
+    pub fn set_tap(&self, ext_id: String, tap: Arc<dyn LogTap>) {
+        match self.tap.lock() {
+            Ok(mut slot) => *slot = Some((ext_id, tap)),
+            Err(poisoned) => *poisoned.into_inner() = Some((ext_id, tap)),
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -88,7 +120,12 @@ impl WorkerLog {
 
     /// 1 件のログを追記する。複数行は行ごとに分ける。
     pub fn append(&self, source: LogSource, level: Option<LogLevel>, text: &str) {
-        let stamp = format_utc_ms(self.clock.now_ms());
+        let now = self.clock.now_ms();
+        let stamp = format_utc_ms(now);
+        let tap = match self.tap.lock() {
+            Ok(slot) => slot.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        };
         let mut guard = match self.inner.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
@@ -96,6 +133,15 @@ impl WorkerLog {
         for raw in text.split('\n') {
             let raw = raw.strip_suffix('\r').unwrap_or(raw);
             let body = cut_line(raw);
+            if let Some((ext_id, tap)) = &tap {
+                tap.line(
+                    ext_id,
+                    source,
+                    level,
+                    u64::try_from(now).unwrap_or(0),
+                    &body,
+                );
+            }
             let line = match level {
                 Some(level) => format!("{stamp} {} {} {body}\n", source.as_str(), level_str(level)),
                 None => format!("{stamp} {} {body}\n", source.as_str()),
@@ -250,5 +296,68 @@ mod tests {
         assert_eq!(format_utc_ms(951_782_400_000), "2000-02-29T00:00:00.000Z"); // うるう日
         assert_eq!(format_utc_ms(1_795_968_262_123), "2026-11-29T16:04:22.123Z");
         assert_eq!(format_utc_ms(-1), "1969-12-31T23:59:59.999Z");
+    }
+}
+
+#[cfg(test)]
+mod tap_tests {
+    use super::*;
+    use std::sync::Mutex as StdMutex;
+
+    type Seen = (String, &'static str, Option<LogLevel>, String);
+
+    #[derive(Default)]
+    struct Collect(StdMutex<Vec<Seen>>);
+    impl LogTap for Collect {
+        fn line(
+            &self,
+            ext_id: &str,
+            source: LogSource,
+            level: Option<LogLevel>,
+            _at: u64,
+            text: &str,
+        ) {
+            self.0
+                .lock()
+                .unwrap()
+                .push((ext_id.to_owned(), source.name(), level, text.to_owned()));
+        }
+    }
+
+    #[test]
+    fn every_line_is_also_handed_to_the_tap_with_the_extension_id() {
+        let dir = std::env::temp_dir().join(format!("unno-logtap-{}", std::process::id()));
+        let log = WorkerLog::open(dir.join("a.log")).unwrap();
+        let tap = Arc::new(Collect::default());
+        log.set_tap("com.example.a".to_owned(), tap.clone());
+        log.append(LogSource::Stderr, None, "oops\nsecond");
+        log.append(LogSource::Log, Some(LogLevel::Warn), "careful");
+        let got = tap.0.lock().unwrap().clone();
+        assert_eq!(
+            got,
+            vec![
+                (
+                    "com.example.a".to_owned(),
+                    "stderr",
+                    None,
+                    "oops".to_owned()
+                ),
+                (
+                    "com.example.a".to_owned(),
+                    "stderr",
+                    None,
+                    "second".to_owned()
+                ),
+                (
+                    "com.example.a".to_owned(),
+                    "log",
+                    Some(LogLevel::Warn),
+                    "careful".to_owned()
+                ),
+            ]
+        );
+        // ファイルにも、これまでどおり書く
+        assert!(log.tail(1024).unwrap().contains("oops"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

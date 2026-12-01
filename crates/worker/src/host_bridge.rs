@@ -56,17 +56,17 @@ impl From<BridgeError> for WorkerError {
 
 /// コアの読み取りの窓口。すべて参照だけ。
 pub trait HostBridge: Send + Sync {
-    /// `$asset` の展開用（`get_asset` と同じ権限 `assets.read`）。
+    /// `$asset` の展開用（`get_asset` と同じ権限 `project.read`）。
     fn resolve_asset(&self, ext_id: &str, params: GetAssetParams) -> Result<AssetRef, BridgeError>;
-    /// `host/getAsset`（`assets.read`）。
+    /// `host/getAsset`（`project.read`）。
     fn get_asset(&self, ext_id: &str, params: GetAssetParams) -> Result<AssetRef, BridgeError>;
-    /// `host/queryAnnotations`（`annotations.read`）。
+    /// `host/queryAnnotations`（`project.read`）。
     fn query_annotations(
         &self,
         ext_id: &str,
         params: QueryAnnotationsParams,
     ) -> Result<QueryAnnotationsResult, BridgeError>;
-    /// `host/listLabels`（`labels.read`）。
+    /// `host/listLabels`（`project.read`）。
     fn list_labels(&self, ext_id: &str) -> Result<ListLabelsResult, BridgeError>;
     /// 開いているプロジェクトのルート。無ければ `None`。
     fn project_root(&self) -> Option<PathBuf>;

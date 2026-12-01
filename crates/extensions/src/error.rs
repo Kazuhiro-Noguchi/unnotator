@@ -18,8 +18,6 @@ pub enum ExtensionError {
     NotFound(String),
     #[error("不正な値です: {0}")]
     Invalid(String),
-    #[error("開発者モードがオフです")]
-    DevModeOff,
     #[error("ファイルを読めません: {0}")]
     Json(#[from] serde_json::Error),
 }

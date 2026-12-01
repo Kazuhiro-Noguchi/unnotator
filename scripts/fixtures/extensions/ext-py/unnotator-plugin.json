@@ -1,0 +1,10 @@
+{
+  "id": "com.unitos.ext-py",
+  "version": "1.0.0",
+  "displayName": "Python",
+  "publisher": "unitos",
+  "engines": { "unnotator": "^0.0.1" },
+  "main": "dist/index.js",
+  "permissions": ["project.read", "python.spawn"],
+  "python": { "runner": "uv", "project": "python", "module": "echo_worker" }
+}

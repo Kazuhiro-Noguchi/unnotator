@@ -25,7 +25,7 @@ fn call(bridge: &FakeBridge, guard: &HostGuard, method: &str, params: Value) -> 
 
 #[test]
 fn unknown_and_write_like_methods_are_method_not_found() {
-    let bridge = FakeBridge::allowing(&["assets.read", "annotations.read", "labels.read"]);
+    let bridge = FakeBridge::allowing(&["project.read"]);
     let (guard, _) = guard();
     for method in [
         "host/applyCommand",
@@ -46,13 +46,13 @@ fn unknown_and_write_like_methods_are_method_not_found() {
 fn each_method_needs_its_permission() {
     let (guard, _) = guard();
     let cases = [
-        ("host/getAsset", json!({"id": "a1"}), "assets.read"),
-        ("host/queryAnnotations", json!({}), "annotations.read"),
-        ("host/listLabels", json!({}), "labels.read"),
+        ("host/getAsset", json!({"id": "a1"}), "project.read"),
+        ("host/queryAnnotations", json!({}), "project.read"),
+        ("host/listLabels", json!({}), "project.read"),
     ];
     for (method, params, permission) in cases {
         // その権限だけが無い
-        let others: Vec<&str> = ["assets.read", "annotations.read", "labels.read"]
+        let others: Vec<&str> = ["project.read"]
             .into_iter()
             .filter(|p| *p != permission)
             .collect();
@@ -66,7 +66,7 @@ fn each_method_needs_its_permission() {
 
 #[test]
 fn the_bridge_gets_the_spawning_extension_id_not_one_from_the_message() {
-    let bridge = FakeBridge::allowing(&["assets.read"]).with_asset("a1", "/p/a.jpg");
+    let bridge = FakeBridge::allowing(&["project.read"]).with_asset("a1", "/p/a.jpg");
     let (guard, _) = guard();
     let params = json!({"id": "a1", "extensionId": "com.evil", "extension": {"id": "com.evil"}});
     call(&bridge, &guard, "host/getAsset", params).unwrap();
@@ -76,7 +76,7 @@ fn the_bridge_gets_the_spawning_extension_id_not_one_from_the_message() {
 
 #[test]
 fn get_asset_returns_the_asset_ref_shape() {
-    let bridge = FakeBridge::allowing(&["assets.read"]).with_asset("a1", "/p/a.jpg");
+    let bridge = FakeBridge::allowing(&["project.read"]).with_asset("a1", "/p/a.jpg");
     let (guard, _) = guard();
     let value = call(&bridge, &guard, "host/getAsset", json!({"id": "a1"})).unwrap();
     assert_eq!(value["id"], "a1");
@@ -86,7 +86,7 @@ fn get_asset_returns_the_asset_ref_shape() {
 
 #[test]
 fn bad_params_are_invalid_params() {
-    let bridge = FakeBridge::allowing(&["assets.read", "annotations.read"]);
+    let bridge = FakeBridge::allowing(&["project.read"]);
     let (guard, _) = guard();
     assert_eq!(call(&bridge, &guard, "host/getAsset", json!({})), Err(INVALID_PARAMS));
     assert_eq!(call(&bridge, &guard, "host/getAsset", json!({"id": 5})), Err(INVALID_PARAMS));
@@ -102,7 +102,7 @@ fn bad_params_are_invalid_params() {
 
 #[test]
 fn query_annotations_limit_defaults_to_100_and_is_capped_at_1000() {
-    let bridge = FakeBridge::allowing(&["annotations.read"]);
+    let bridge = FakeBridge::allowing(&["project.read"]);
     let (guard, _) = guard();
     let seen = |bridge: &FakeBridge| bridge.last_query.lock().unwrap().clone().unwrap().limit;
     call(&bridge, &guard, "host/queryAnnotations", json!({})).unwrap();
@@ -116,12 +116,12 @@ fn query_annotations_limit_defaults_to_100_and_is_capped_at_1000() {
 #[test]
 fn not_found_and_no_project_are_invalid_params_with_a_reason() {
     let (guard, _) = guard();
-    let bridge = FakeBridge::allowing(&["assets.read"]);
+    let bridge = FakeBridge::allowing(&["project.read"]);
     let err = dispatch_host(&bridge, &guard, EXT, "host/getAsset", Some(json!({"id": "nope"}))).unwrap_err();
     assert_eq!(err.code, INVALID_PARAMS);
     assert_eq!(err.data.unwrap()["reason"], "not_found");
 
-    let bridge = FakeBridge { no_project: true, ..FakeBridge::allowing(&["assets.read"]) };
+    let bridge = FakeBridge { no_project: true, ..FakeBridge::allowing(&["project.read"]) };
     let err = dispatch_host(&bridge, &guard, EXT, "host/getAsset", Some(json!({"id": "a1"}))).unwrap_err();
     assert_eq!(err.code, INVALID_PARAMS);
     assert_eq!(err.data.unwrap()["reason"], "no_project");
@@ -129,14 +129,14 @@ fn not_found_and_no_project_are_invalid_params_with_a_reason() {
 
 #[test]
 fn internal_errors_are_internal_error() {
-    let bridge = FakeBridge { internal_error: true, ..FakeBridge::allowing(&["labels.read"]) };
+    let bridge = FakeBridge { internal_error: true, ..FakeBridge::allowing(&["project.read"]) };
     let (guard, _) = guard();
     assert_eq!(call(&bridge, &guard, "host/listLabels", json!({})), Err(INTERNAL_ERROR));
 }
 
 #[test]
 fn calls_are_rate_limited_per_second() {
-    let bridge = FakeBridge::allowing(&["labels.read"]);
+    let bridge = FakeBridge::allowing(&["project.read"]);
     let (guard, clock) = guard();
     for i in 0..HOST_CALLS_PER_SEC {
         assert!(call(&bridge, &guard, "host/listLabels", json!({})).is_ok(), "{i} 件目");
@@ -156,7 +156,7 @@ fn calls_are_rate_limited_per_second() {
 fn oversized_responses_are_refused() {
     let bridge = FakeBridge {
         label_color_bytes: HOST_RESPONSE_BYTES + 1,
-        ..FakeBridge::allowing(&["labels.read"])
+        ..FakeBridge::allowing(&["project.read"])
     };
     let (guard, _) = guard();
     let err = dispatch_host(&bridge, &guard, EXT, "host/listLabels", Some(json!({}))).unwrap_err();
@@ -167,7 +167,7 @@ fn oversized_responses_are_refused() {
 #[test]
 fn bridge_errors_map_to_contract_codes() {
     let cases = [
-        (BridgeError::PermissionDenied("assets.read".into()), PERMISSION_DENIED),
+        (BridgeError::PermissionDenied("project.read".into()), PERMISSION_DENIED),
         (BridgeError::NotFound("a1".into()), INVALID_PARAMS),
         (BridgeError::NoProject, INVALID_PARAMS),
         (BridgeError::Internal("x".into()), INTERNAL_ERROR),

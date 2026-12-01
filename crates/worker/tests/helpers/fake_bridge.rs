@@ -77,7 +77,7 @@ impl HostBridge for FakeBridge {
     }
 
     fn get_asset(&self, ext_id: &str, params: GetAssetParams) -> Result<AssetRef, BridgeError> {
-        self.enter(ext_id, "host/getAsset", "assets.read")?;
+        self.enter(ext_id, "host/getAsset", "project.read")?;
         self.assets
             .lock()
             .unwrap()
@@ -91,7 +91,7 @@ impl HostBridge for FakeBridge {
         ext_id: &str,
         params: QueryAnnotationsParams,
     ) -> Result<QueryAnnotationsResult, BridgeError> {
-        self.enter(ext_id, "host/queryAnnotations", "annotations.read")?;
+        self.enter(ext_id, "host/queryAnnotations", "project.read")?;
         *self.last_query.lock().unwrap() = Some(params);
         Ok(QueryAnnotationsResult {
             annotations: Vec::<AnnotationRecord>::new(),
@@ -100,7 +100,7 @@ impl HostBridge for FakeBridge {
     }
 
     fn list_labels(&self, ext_id: &str) -> Result<ListLabelsResult, BridgeError> {
-        self.enter(ext_id, "host/listLabels", "labels.read")?;
+        self.enter(ext_id, "host/listLabels", "project.read")?;
         Ok(ListLabelsResult {
             labels: vec![LabelInfo {
                 id: "l1".to_owned(),

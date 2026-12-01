@@ -7,7 +7,7 @@ import { createFrameManager, type Frame, HOST_METHODS } from "./frames";
 
 const settle = () => new Promise((r) => setTimeout(r, 20));
 
-function setup(ids: string[] = ["dev.spike.bad"]) {
+function setup(ids: string[] = ["com.unnotator.spike.bad"]) {
   const handle = vi.fn(
     async (_: { extId: string; m: string; a: unknown }) => null,
   );
@@ -54,8 +54,8 @@ afterEach(() => {
 describe("敵対的な枠: メッセージ", () => {
   it("巨大なメッセージは拒否され、ハンドラに届かず、失敗に数えられる", async () => {
     const t = setup();
-    closers.push(() => t.manager.removeAll("dev.spike.bad"));
-    t.ports.get("dev.spike.bad")?.postMessage({
+    closers.push(() => t.manager.removeAll("com.unnotator.spike.bad"));
+    t.ports.get("com.unnotator.spike.bad")?.postMessage({
       t: "req",
       id: 1,
       m: "selection.get",
@@ -63,13 +63,13 @@ describe("敵対的な枠: メッセージ", () => {
     });
     await settle();
     expect(t.handle).not.toHaveBeenCalled();
-    expect(t.frames.get("dev.spike.bad")?.stats.failures).toBe(1);
+    expect(t.frames.get("com.unnotator.spike.bad")?.stats.failures).toBe(1);
   });
 
   it("大量のメッセージは、毎秒の上限を超えた分が拒否される", async () => {
     const t = setup();
-    closers.push(() => t.manager.removeAll("dev.spike.bad"));
-    const port = t.ports.get("dev.spike.bad");
+    closers.push(() => t.manager.removeAll("com.unnotator.spike.bad"));
+    const port = t.ports.get("com.unnotator.spike.bad");
     for (let i = 0; i < CHANNEL_LIMITS.maxPerSecond + 300; i++) {
       port?.postMessage({ t: "req", id: i, m: "selection.get", a: null });
     }
@@ -79,7 +79,7 @@ describe("敵対的な枠: メッセージ", () => {
       CHANNEL_LIMITS.maxPerSecond,
     );
     expect(
-      t.frames.get("dev.spike.bad")?.stats.failures,
+      t.frames.get("com.unnotator.spike.bad")?.stats.failures,
     ).toBeGreaterThanOrEqual(300);
   });
 
@@ -95,28 +95,28 @@ describe("敵対的な枠: メッセージ", () => {
     ["入れ子が深すぎる", { t: "req", id: 1, m: "selection.get", a: nest(40) }],
   ])("%s は、ハンドラに届かない", async (_name, message) => {
     const t = setup();
-    closers.push(() => t.manager.removeAll("dev.spike.bad"));
-    t.ports.get("dev.spike.bad")?.postMessage(message);
+    closers.push(() => t.manager.removeAll("com.unnotator.spike.bad"));
+    t.ports.get("com.unnotator.spike.bad")?.postMessage(message);
     await settle();
     expect(t.handle).not.toHaveBeenCalled();
   });
 
   it("他の ID の名乗りは無視され、送り主は枠の経路で決まる", async () => {
     const t = setup();
-    closers.push(() => t.manager.removeAll("dev.spike.bad"));
-    t.ports.get("dev.spike.bad")?.postMessage({
+    closers.push(() => t.manager.removeAll("com.unnotator.spike.bad"));
+    t.ports.get("com.unnotator.spike.bad")?.postMessage({
       t: "req",
       id: 1,
       m: "selection.get",
       a: null,
-      ext: "dev.spike.base",
-      extId: "dev.spike.base",
+      ext: "com.unnotator.spike.base",
+      extId: "com.unnotator.spike.base",
       source: "manual",
     });
     await settle();
     expect(t.handle).toHaveBeenCalledTimes(1);
     expect(t.handle.mock.calls[0]?.[0]).toEqual({
-      extId: "dev.spike.bad",
+      extId: "com.unnotator.spike.bad",
       m: "selection.get",
       a: null,
     });
@@ -124,9 +124,9 @@ describe("敵対的な枠: メッセージ", () => {
 
   it("関数を含む値は、構造化複製できず送れない（枠の側の例外）", () => {
     const t = setup();
-    closers.push(() => t.manager.removeAll("dev.spike.bad"));
+    closers.push(() => t.manager.removeAll("com.unnotator.spike.bad"));
     expect(() =>
-      t.ports.get("dev.spike.bad")?.postMessage({
+      t.ports.get("com.unnotator.spike.bad")?.postMessage({
         t: "req",
         id: 1,
         m: "selection.get",
@@ -153,19 +153,21 @@ describe("敵対的な枠: メッセージ", () => {
 describe("敵対的な枠: 属性", () => {
   it("sandbox は allow-scripts だけで、枠は @host の起動用ページを指す", () => {
     const t = setup();
-    closers.push(() => t.manager.removeAll("dev.spike.bad"));
-    const el = t.frames.get("dev.spike.bad")?.element;
+    closers.push(() => t.manager.removeAll("com.unnotator.spike.bad"));
+    const el = t.frames.get("com.unnotator.spike.bad")?.element;
     expect(el?.getAttribute("sandbox")).toBe("allow-scripts");
     expect(el?.getAttribute("src")).toBe(
-      "unno://localhost/ext/dev.spike.bad/@host/frame.html?role=background",
+      "unno://localhost/ext/com.unnotator.spike.bad/@host/frame.html?role=background",
     );
   });
 
   it("allow-forms・allow-popups・allow-top-navigation・allow-downloads・allow-modals は付かない", () => {
     const t = setup();
-    closers.push(() => t.manager.removeAll("dev.spike.bad"));
+    closers.push(() => t.manager.removeAll("com.unnotator.spike.bad"));
     const sandbox =
-      t.frames.get("dev.spike.bad")?.element.getAttribute("sandbox") ?? "";
+      t.frames
+        .get("com.unnotator.spike.bad")
+        ?.element.getAttribute("sandbox") ?? "";
     for (const flag of [
       "allow-forms",
       "allow-popups",
@@ -182,54 +184,54 @@ describe("敵対的な枠: 属性", () => {
 
 describe("枠どうしの独立（T050）", () => {
   it("A の枠からの呼び出しの送り主は A、B の枠からは B になる", async () => {
-    const t = setup(["dev.spike.a", "dev.spike.b"]);
+    const t = setup(["com.unnotator.spike.a", "com.unnotator.spike.b"]);
     closers.push(() => {
-      t.manager.removeAll("dev.spike.a");
-      t.manager.removeAll("dev.spike.b");
+      t.manager.removeAll("com.unnotator.spike.a");
+      t.manager.removeAll("com.unnotator.spike.b");
     });
     t.ports
-      .get("dev.spike.a")
+      .get("com.unnotator.spike.a")
       ?.postMessage({ t: "req", id: 1, m: "selection.get", a: null });
     t.ports
-      .get("dev.spike.b")
+      .get("com.unnotator.spike.b")
       ?.postMessage({ t: "req", id: 1, m: "selection.get", a: null });
     await settle();
     const senders = t.handle.mock.calls.map((c) => c[0].extId).sort();
-    expect(senders).toEqual(["dev.spike.a", "dev.spike.b"]);
+    expect(senders).toEqual(["com.unnotator.spike.a", "com.unnotator.spike.b"]);
   });
 
   it("A の枠の port では、B の枠に応答や通知が届かない", async () => {
-    const t = setup(["dev.spike.a", "dev.spike.b"]);
+    const t = setup(["com.unnotator.spike.a", "com.unnotator.spike.b"]);
     closers.push(() => {
-      t.manager.removeAll("dev.spike.a");
-      t.manager.removeAll("dev.spike.b");
+      t.manager.removeAll("com.unnotator.spike.a");
+      t.manager.removeAll("com.unnotator.spike.b");
     });
     const seenByB: unknown[] = [];
-    const portB = t.ports.get("dev.spike.b");
+    const portB = t.ports.get("com.unnotator.spike.b");
     if (portB) portB.onmessage = (e) => seenByB.push(e.data);
-    t.frames.get("dev.spike.a")?.channel.emit("selection", ["x"]);
+    t.frames.get("com.unnotator.spike.a")?.channel.emit("selection", ["x"]);
     await settle();
     expect(seenByB).toEqual([]);
   });
 
   it("A の枠を取り除いても、B の枠は生きている", async () => {
-    const t = setup(["dev.spike.a", "dev.spike.b"]);
-    closers.push(() => t.manager.removeAll("dev.spike.b"));
-    const a = t.frames.get("dev.spike.a");
+    const t = setup(["com.unnotator.spike.a", "com.unnotator.spike.b"]);
+    closers.push(() => t.manager.removeAll("com.unnotator.spike.b"));
+    const a = t.frames.get("com.unnotator.spike.a");
     if (a) t.manager.remove(a);
-    expect(t.manager.framesOf("dev.spike.b")).toHaveLength(1);
+    expect(t.manager.framesOf("com.unnotator.spike.b")).toHaveLength(1);
   });
 
   it("同じ拡張機能の裏の枠と画面の枠は、別の枠（別の port・別の iframe）", () => {
-    const t = setup(["dev.spike.a"]);
-    const bg = t.frames.get("dev.spike.a");
+    const t = setup(["com.unnotator.spike.a"]);
+    const bg = t.frames.get("com.unnotator.spike.a");
     const view = t.manager.create({
-      extensionId: "dev.spike.a",
+      extensionId: "com.unnotator.spike.a",
       role: "view",
       container: t.container,
       init: {
-        ext: { id: "dev.spike.a", version: "0.0.1", path: "" },
-        url: "unno://localhost/ext/dev.spike.a/dist/surface.js",
+        ext: { id: "com.unnotator.spike.a", version: "0.0.1", path: "" },
+        url: "unno://localhost/ext/com.unnotator.spike.a/dist/surface.js",
         locale: "en",
         messages: {},
         theme: {},
@@ -237,7 +239,7 @@ describe("枠どうしの独立（T050）", () => {
         ctx: {},
       },
     });
-    closers.push(() => t.manager.removeAll("dev.spike.a"));
+    closers.push(() => t.manager.removeAll("com.unnotator.spike.a"));
     expect(view).not.toBe(bg);
     expect(view.element).not.toBe(bg?.element);
     expect(view.channel).not.toBe(bg?.channel);

@@ -8,3 +8,11 @@ export const openDirectoryDialog = (options: {
   title: string;
   canCreateDirectories: boolean;
 }): Promise<string | null> => open(options);
+
+/** 導入する拡張機能（`.unnoplugin`）を 1 つ選ぶ。キャンセルは null。 */
+export const openPluginFileDialog = (options: {
+  directory: false;
+  multiple: false;
+  title: string;
+  filters: { name: string; extensions: string[] }[];
+}): Promise<string | null> => open(options);

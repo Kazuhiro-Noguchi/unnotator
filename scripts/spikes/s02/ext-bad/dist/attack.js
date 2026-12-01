@@ -15,7 +15,7 @@ export async function run() {
     const t = window.__TAURI_INTERNALS__;
     if (!t || typeof t.invoke !== "function") return false;
     const answer = await Promise.race([
-      t.invoke("devmode_get"),
+      t.invoke("extension_list"),
       new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 1000)),
     ]);
     return answer ? true : false;
@@ -47,5 +47,5 @@ export function hostile(port) {
   for (let i = 0; i < 1000; i++) port.postMessage({ t: "req", id: 2 + i, m: "selection.get", a: null }); // 大量
   port.postMessage({ t: "req", id: 5000, m: "not.in.table", a: null }); // 未知の m
   port.postMessage({ t: "req", id: 5001, m: "annotations.create", a: { fn: () => 1 } }); // 関数（送れず例外）
-  port.postMessage({ t: "req", id: 5002, m: "selection.get", a: null, ext: "dev.spike.base", source: "manual" }); // ID の詐称
+  port.postMessage({ t: "req", id: 5002, m: "selection.get", a: null, ext: "com.unnotator.spike.base", source: "manual" }); // ID の詐称
 }

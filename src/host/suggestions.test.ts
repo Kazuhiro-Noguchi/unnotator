@@ -348,7 +348,7 @@ describe("annotations.suggest（Host API）", () => {
   });
 
   it("annotations.write が無ければ PermissionDenied。何も持たない", async () => {
-    const { call, store, check } = withStore({ allowed: ["annotations.read"] });
+    const { call, store, check } = withStore({ allowed: ["project.read"] });
     await expect(call("annotations.suggest", [[rect()]])).rejects.toMatchObject(
       { code: "PermissionDenied" },
     );

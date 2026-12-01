@@ -15,6 +15,8 @@ export interface DemoDeps {
   measureExplorer?: () => Promise<string>;
   /** プロパティパネルの計測を実行する（アセットを開いて使う）。 */
   measureProperties?: () => Promise<string>;
+  /** 拡張機能の一覧（100 件・1000 件）の描画 + 絞り込みの計測を実行する。 */
+  measureExtensions?: () => Promise<string>;
 }
 
 export function installDemoCommands({
@@ -24,6 +26,7 @@ export function installDemoCommands({
   enableItemDemo,
   measureExplorer,
   measureProperties,
+  measureExtensions,
 }: DemoDeps): Disposable {
   // プロジェクトの状態を切り替えるデモのコマンド（パレットから実行する）。
   const declare = (
@@ -60,6 +63,17 @@ export function installDemoCommands({
       "Measure the properties panel",
       () =>
         void measureProperties()
+          .then((text) => notify("info", text))
+          .catch(() => notify("error", "measure failed")),
+    );
+  }
+  if (measureExtensions) {
+    declare(
+      "dev.demo.measureExtensions",
+      "拡張機能の一覧を計測する",
+      "Measure the extensions list",
+      () =>
+        void measureExtensions()
           .then((text) => notify("info", text))
           .catch(() => notify("error", "measure failed")),
     );

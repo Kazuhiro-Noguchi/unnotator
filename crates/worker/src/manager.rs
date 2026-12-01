@@ -76,6 +76,8 @@ pub struct WorkerManager {
     blobs: Arc<BlobRegistry>,
     workers: Mutex<HashMap<String, Worker>>,
     policy: Mutex<StartPolicy>,
+    /// ワーカーのログの 1 行ごとの知らせ先（アプリが「出力」に流す）。
+    log_tap: Mutex<Option<Arc<dyn crate::log::LogTap>>>,
 }
 
 fn failed(error: WorkerError) -> Receiver<Result<Value, WorkerError>> {
@@ -92,6 +94,15 @@ impl WorkerManager {
             blobs,
             workers: Mutex::new(HashMap::new()),
             policy: Mutex::new(StartPolicy::Allow),
+            log_tap: Mutex::new(None),
+        }
+    }
+
+    /// ワーカーのログの 1 行ごとの知らせ先を決める。これから起動するワーカーに効く。
+    pub fn set_log_tap(&self, tap: Arc<dyn crate::log::LogTap>) {
+        match self.log_tap.lock() {
+            Ok(mut slot) => *slot = Some(tap),
+            Err(poisoned) => *poisoned.into_inner() = Some(tap),
         }
     }
 
@@ -170,6 +181,13 @@ impl WorkerManager {
         let project_dir = entry.dir.join(&section.project);
         let log = WorkerLog::open(paths.python_log_file(&entry.id).map_err(internal)?)
             .map_err(|e| WorkerError::internal(format!("the log cannot be opened: {e}")))?;
+        let tap = match self.log_tap.lock() {
+            Ok(slot) => slot.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        };
+        if let Some(tap) = tap {
+            log.set_tap(entry.id.clone(), tap);
+        }
         let env_plan = EnvPlan {
             ext_id: entry.id.clone(),
             version: entry.version.clone(),

@@ -578,7 +578,7 @@ impl Supervisor {
             let _ = request.reply.send(Err(WorkerError::method_not_found(&request.method)));
             return;
         }
-        // `$asset` をアセットの情報に展開する（`assets.read` が要る）。失敗したら、ワーカーへは送らない
+        // `$asset` をアセットの情報に展開する（`project.read` が要る）。失敗したら、ワーカーへは送らない
         let bridge = Arc::clone(&self.services.bridge);
         let ext_id = self.config.ext_id.clone();
         let params = match expand_assets(request.params, &mut |asked| bridge.resolve_asset(&ext_id, asked.clone())) {

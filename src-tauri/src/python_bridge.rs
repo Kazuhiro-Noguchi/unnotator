@@ -149,7 +149,7 @@ pub fn label_info(label: LabelRow) -> LabelInfo {
 
 impl HostBridge for TauriBridge {
     fn resolve_asset(&self, ext_id: &str, params: GetAssetParams) -> Result<AssetRef, BridgeError> {
-        // `$asset` の展開は、`host/getAsset` と同じ権限（`assets.read`）
+        // `$asset` の展開は、`host/getAsset` と同じ権限（`project.read`）
         self.get_asset(ext_id, params)
     }
 
@@ -290,17 +290,21 @@ mod tests {
     }
 
     #[test]
-    fn each_host_method_needs_its_own_read_permission() {
+    fn every_host_read_method_needs_project_read() {
         let dir = temp("auth");
-        let reg = registry(&["assets.read", "annotations.read", "labels.read"], false);
-        // assets.read だけ同意した
-        let store = consented(&dir, &reg, &["assets.read"]);
-        assert!(authorize_worker_method(&reg, &store, ID, "host/getAsset").is_ok());
-        for method in ["host/queryAnnotations", "host/listLabels"] {
+        let reg = registry(&["project.read", "project.write"], false);
+        // project.write だけ同意した: 読み取りの 3 つはどれも拒否される
+        let store = consented(&dir, &reg, &["project.write"]);
+        for method in ["host/getAsset", "host/queryAnnotations", "host/listLabels"] {
             assert!(
                 matches!(authorize_worker_method(&reg, &store, ID, method), Err(BridgeError::PermissionDenied(_))),
                 "{method}"
             );
+        }
+        // project.read を同意すると、3 つとも通る
+        let store = consented(&dir, &reg, &["project.read"]);
+        for method in ["host/getAsset", "host/queryAnnotations", "host/listLabels"] {
+            assert!(authorize_worker_method(&reg, &store, ID, method).is_ok(), "{method}");
         }
     }
 
@@ -317,14 +321,14 @@ mod tests {
             authorize_worker_method(&undeclared, &store, "com.example.none", "host/getAsset"),
             Err(BridgeError::PermissionDenied(_))
         ));
-        let off = registry(&["assets.read"], true);
-        let store = consented(&dir, &off, &["assets.read"]);
+        let off = registry(&["project.read"], true);
+        let store = consented(&dir, &off, &["project.read"]);
         assert!(matches!(
             authorize_worker_method(&off, &store, ID, "host/getAsset"),
             Err(BridgeError::PermissionDenied(_))
         ));
-        let on = registry(&["assets.read", "annotations.write"], false);
-        let store = consented(&dir, &on, &["assets.read", "annotations.write"]);
+        let on = registry(&["project.read", "project.write"], false);
+        let store = consented(&dir, &on, &["project.read", "project.write"]);
         for method in ["host/applyCommand", "host/createAnnotation", "annotations.create"] {
             assert!(
                 matches!(authorize_worker_method(&on, &store, ID, method), Err(BridgeError::PermissionDenied(_))),

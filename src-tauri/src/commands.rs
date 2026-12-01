@@ -25,6 +25,9 @@ pub fn app_info() -> AppInfo {
     }
 }
 
+/// 最初の描画の知らせを、すでに受けたか（2 回目以降は、画面の読み込み直し）。
+static READY_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// 起動時間の計測モードか。`UNNOTATOR_MEASURE_STARTUP=1` のときだけ true。
 pub fn is_measure_startup(value: Option<&str>) -> bool {
     value == Some("1")
@@ -50,11 +53,12 @@ pub fn report_ready(app: tauri::AppHandle) {
         }
         app.exit(0);
     } else {
-        // 開発時に「画面が出た」ことを、ログから確実に知る合図（scripts/dev/ui.mjs が待つ）。
-        tracing::info!(
-            elapsed_ms = elapsed_ms as u64,
-            "UNNOTATOR_READY 最初の描画が終わった"
-        );
+        // 画面を読み込み直したとき（2 回目以降）は、アプリ本体のログを、そこから新しくする。
+        if READY_SEEN.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            crate::app_log::buffer().clear(crate::app_log::APP_LOG_ID);
+        }
+        // 利用者向けのログではないので、debug。開発の補助（scripts/dev/ui.mjs）は、UNNOTATOR_LOG=debug で、この行を待つ。
+        tracing::debug!("Frontend ready: first render finished in {elapsed_ms} ms");
     }
 }
 

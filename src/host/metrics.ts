@@ -2,6 +2,8 @@
 // 50 ms を超える呼び出しは、遅い呼び出しとして数え、警告として通知する（洪水にしないよう間引く）。
 
 export const SLOW_CALL_MS = 50;
+/** この時間以上の呼び出しは、デバッグのログに 1 行出す（短い呼び出しは、洪水になるので出さない）。 */
+export const DEBUG_CALL_MS = 10;
 const WARN_INTERVAL_MS = 1000;
 
 export interface ExtensionMetrics {
@@ -17,6 +19,10 @@ export interface ExtensionMetrics {
 export interface MetricsOptions {
   /** 遅い呼び出しの警告。 */
   onSlow?(extId: string, method: string, ms: number): void;
+  /** 呼び出しが終わるたびに（成功・失敗とも）。ログへの出力に使う。 */
+  onCall?(extId: string, method: string, ms: number, ok: boolean): void;
+  /** 有効化が終わったとき。 */
+  onActivation?(extId: string, ms: number): void;
   now?(): number;
 }
 
@@ -49,6 +55,7 @@ export function createMetrics(options: MetricsOptions = {}): Metrics {
   return {
     recordActivation(extId, ms) {
       entry(extId).activationMs = ms;
+      options.onActivation?.(extId, ms);
       emit();
     },
     recordCall(extId, method, ms, ok) {
@@ -57,6 +64,7 @@ export function createMetrics(options: MetricsOptions = {}): Metrics {
       m.totalCallMs += ms;
       m.maxCallMs = Math.max(m.maxCallMs, ms);
       if (!ok) m.failures += 1;
+      options.onCall?.(extId, method, ms, ok);
       if (ms > SLOW_CALL_MS) {
         m.slowCalls += 1;
         const key = `${extId}\u0000${method}`;

@@ -17,7 +17,7 @@ export function activate(host) {
     return target;
   };
   const rect = (i) => ({
-    type: "dev.spike.writer/rect",
+    type: "com.unnotator.spike.writer/rect",
     selector: { x: 10 * i, y: 5 * i, w: 30, h: 20 },
   });
   const fail = (e) => host.ui.notify(`writer: ${e.code ?? ""} ${e.message}`, "error");

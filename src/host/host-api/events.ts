@@ -150,10 +150,10 @@ export function createChangeBridge(deps: ChangeBridgeDeps): ChangeBridge {
         const attached = () => [...frames.values()].includes(target);
         void (async () => {
           try {
-            if (hasLinks && (await allowed(target.extId, "annotations.read"))) {
+            if (hasLinks && (await allowed(target.extId, "project.read"))) {
               if (attached()) target.emit("annotations.change", event);
             }
-            if (labelChanged && (await allowed(target.extId, "labels.read"))) {
+            if (labelChanged && (await allowed(target.extId, "project.read"))) {
               if (attached()) target.emit("labels.change", null);
             }
           } catch {

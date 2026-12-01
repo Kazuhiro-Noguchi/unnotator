@@ -197,7 +197,7 @@ describe("annotations.update / remove", () => {
   it("selector を変えたとき、読み取りの権限が無ければ、ダイアログを経て PermissionDenied", async () => {
     const { call, applyCommand } = writeSetup(
       { annotationsQuery: vi.fn(async () => [row]) },
-      gateAllowing("annotations.write"),
+      gateAllowing("project.write"),
     );
     await expect(
       call("annotations.update", ["n1", { attributes: { a: 1 } }]),
@@ -547,7 +547,7 @@ describe("assets.setMetadata / setStatus", () => {
   });
 
   it("権限が無いと、書き込みの前に PermissionDenied", async () => {
-    const { call, applyCommand } = writeSetup({}, gateAllowing("assets.read"));
+    const { call, applyCommand } = writeSetup({}, gateAllowing("project.read"));
     await expect(call("assets.setMetadata", ["a1", {}])).rejects.toMatchObject({
       code: "PermissionDenied",
     });

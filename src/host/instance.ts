@@ -1,10 +1,9 @@
 // アプリで使う拡張機能ホスト（1 つだけ）。実際の IPC・通知・問題ビューにつなぐ。
-import { createComponent } from "solid-js";
-import { detectLanguage } from "../i18n";
+import { detectLanguage, onLanguageChange, t } from "../i18n";
 import { commands, events } from "../ipc";
 import { explorer } from "../shell/explorer/instance";
 import { activeLabel } from "../shell/labels/instance";
-import { MetricsView } from "../shell/layout/MetricsView";
+import { shouldLog } from "../shell/log-level";
 import { askConfirm } from "../shell/overlays/confirm";
 import { askConsent } from "../shell/overlays/consent";
 import { reportExtensionProblem, reportProblem } from "../shell/problems";
@@ -17,12 +16,13 @@ import { loadAllPages } from "../shell/properties/paging";
 import {
   ctx,
   keymap,
+  logLevel,
   notify,
   ribbon,
   commands as shellCommands,
   statusStore,
-  views,
 } from "../shell/services";
+import { withRisk } from "./consent-risk";
 import { createContributesSync } from "./contributes";
 import { createHostApp } from "./host-api/host-app";
 import { realHostIpc } from "./host-api/ipc";
@@ -112,7 +112,7 @@ export const hostApp = createHostApp({
   manifests,
   locale: () => detectLanguage(),
   nameOf: displayName,
-  ask: (prompt) => askConsent(prompt),
+  ask: (prompt) => askConsent(withRisk(prompt)),
   registrations: () => extensionHost.manager.registrations,
   selection: {
     port: selection,
@@ -168,6 +168,8 @@ export const extensionHost = createExtensionHost({
   container: createContainer(),
   base: base(),
   locale: () => detectLanguage(),
+  // 拡張機能を 1 つ起動するごとに、画面の描画・入力へ処理を譲る。
+  yieldToUi: () => new Promise<void>((resolve) => setTimeout(resolve, 0)),
   handle: (request) => hostApp.handle(request),
   mirrorInit: (id) => hostApp.mirrorInit(id),
   onFrameCreate: (frame) => hostApp.onFrameCreate(frame),
@@ -175,6 +177,11 @@ export const extensionHost = createExtensionHost({
   onLog: (id, value) => hostApp.onLog(id, value),
   // 記録（ログ・失敗・拒否・警告）は `record` が問題ビューへ入れる。ここは通知だけ。
   record: reportExtensionProblem(reportProblem),
+  // 計測などを、拡張機能の「出力」に出す（設定のログレベルより低い行は、出さない）。
+  hostLog: (id, level, message) => {
+    if (!shouldLog(logLevel.level(), level)) return;
+    void commands.extHostLog(id, level, message).catch(() => {});
+  },
   report: (level, text, extensionId) => {
     notify(level, `${extensionId}: ${text}`, { source: extensionId });
   },
@@ -235,35 +242,37 @@ function bindState(): void {
     .catch(() => {});
 }
 
-/** 起動時に 1 回。登録簿の変更（導入・削除・有効 / 無効）でも読み直す。 */
-/** 開発者モードのときだけ、拡張機能の計測を「問題」の隣のパネルに出す（FR-023）。 */
-async function refreshDevMode(): Promise<void> {
-  try {
-    const devMode = await commands.devmodeGet();
-    ctx.set("devMode", devMode.enabled);
-  } catch {
-    ctx.set("devMode", false);
-  }
+/** ステータスバーの「拡張機能を読み込んでいます」。読み込みの最中だけ出る。 */
+const LOADING_STATUS_KEY = { source: "core", id: "extensions.loading" };
+function bindLoadingStatus(): void {
+  const update = () => {
+    if (!extensionHost.loading()) {
+      statusStore.setItem(null, LOADING_STATUS_KEY);
+      return;
+    }
+    statusStore.setItem(
+      {
+        ...LOADING_STATUS_KEY,
+        alignment: "left",
+        priority: 40,
+        text: t("extensions.loading", detectLanguage()),
+      },
+      LOADING_STATUS_KEY,
+    );
+  };
+  extensionHost.onDidChangeLoading(update);
+  onLanguageChange(update);
+  update();
 }
 
+/** 起動時に 1 回。登録簿の変更（導入・削除・有効 / 無効）でも読み直す。 */
 export function startExtensionHost(): void {
   bindState();
-  views.register({
-    id: "extension-metrics",
-    title: { key: "view.metrics.title" },
-    icon: "$(output)",
-    location: "panel",
-    when: "devMode",
-    source: "core",
-    render: () =>
-      createComponent(MetricsView, { metrics: extensionHost.metrics }),
-  });
-  void refreshDevMode();
+  bindLoadingStatus();
   contributesSync.start();
   void extensionHost.startup().catch(() => {});
   void events.extensionsChanged
     .listen(() => {
-      void refreshDevMode();
       void extensionHost.refresh().catch(() => {});
     })
     .catch(() => {});

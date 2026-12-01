@@ -48,7 +48,7 @@ function record(name: string, ms: number, limitMs: number, unit = "ms") {
 }
 
 // 時間（ms）の厳密な判定は、計測用のスクリプト（`node scripts/measure-extension-ui.mjs`。`PERF_STRICT=1`）だけで行う。
-// 通常のテストは、共有の CI ランナーで並列に走り、時間が大きく揺れるので、大きな退行（桁が変わる）だけを検出する。
+// 通常のテストは、共有の CI ランナーで並列に走り、時間が大きく揺れるので、上限の 5 倍を超える大きな退行だけを検出する。
 const STRICT = process.env.PERF_STRICT === "1";
 
 describe("SC-009: 一覧の描画 + 絞り込み", () => {
@@ -70,7 +70,7 @@ describe("SC-009: 一覧の描画 + 絞り込み", () => {
         STALL_LIMIT_MS,
       );
       const limit = target ? STALL_LIMIT_MS : STALL_LIMIT_MS * 10;
-      expect(result.maxStall).toBeLessThan(STRICT ? limit : limit * 20);
+      expect(result.maxStall).toBeLessThan(STRICT ? limit : limit * 5);
     });
   }
 });

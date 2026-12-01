@@ -47,6 +47,10 @@ function record(name: string, ms: number, limitMs: number, unit = "ms") {
   });
 }
 
+// 時間（ms）の厳密な判定は、計測用のスクリプト（`node scripts/measure-extension-ui.mjs`。`PERF_STRICT=1`）だけで行う。
+// 通常のテストは、共有の CI ランナーで並列に走り、時間が大きく揺れるので、大きな退行（桁が変わる）だけを検出する。
+const STRICT = process.env.PERF_STRICT === "1";
+
 describe("SC-009: 一覧の描画 + 絞り込み", () => {
   for (const count of [100, 1000]) {
     // SC-009 の対象は 100 件。1000 件は参考（happy-dom の DOM は実機より遅いので、判定は実機で行う）
@@ -65,8 +69,8 @@ describe("SC-009: 一覧の描画 + 絞り込み", () => {
         result.filter.median,
         STALL_LIMIT_MS,
       );
-      if (target) expect(result.maxStall).toBeLessThan(STALL_LIMIT_MS);
-      else expect(result.maxStall).toBeLessThan(STALL_LIMIT_MS * 10);
+      const limit = target ? STALL_LIMIT_MS : STALL_LIMIT_MS * 10;
+      expect(result.maxStall).toBeLessThan(STRICT ? limit : limit * 20);
     });
   }
 });

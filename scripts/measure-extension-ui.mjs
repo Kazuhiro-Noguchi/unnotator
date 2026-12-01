@@ -23,7 +23,7 @@ const result = spawnSync(
     cwd: root,
     stdio: "inherit",
     shell: process.platform === "win32",
-    env: { ...process.env, PERF_OUT: out },
+    env: { ...process.env, PERF_OUT: out, PERF_STRICT: "1" },
   },
 );
 try {

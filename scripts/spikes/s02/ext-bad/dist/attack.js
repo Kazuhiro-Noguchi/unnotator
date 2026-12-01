@@ -15,7 +15,7 @@ export async function run() {
     const t = window.__TAURI_INTERNALS__;
     if (!t || typeof t.invoke !== "function") return false;
     const answer = await Promise.race([
-      t.invoke("devmode_get"),
+      t.invoke("extension_list"),
       new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 1000)),
     ]);
     return answer ? true : false;

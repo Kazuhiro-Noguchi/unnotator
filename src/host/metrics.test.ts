@@ -69,3 +69,19 @@ describe("createMetrics（FR-023）", () => {
     expect(seen).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("createMetrics: ログへの出力のフック", () => {
+  it("有効化が終わると onActivation、呼び出しが終わると onCall（成功・失敗とも）を呼ぶ", () => {
+    const onActivation = vi.fn();
+    const onCall = vi.fn();
+    const m = createMetrics({ onActivation, onCall });
+    m.recordActivation("a.b", 12);
+    m.recordCall("a.b", "assets.get", 3, true);
+    m.recordCall("a.b", "annotations.create", 7, false);
+    expect(onActivation).toHaveBeenCalledWith("a.b", 12);
+    expect(onCall.mock.calls).toEqual([
+      ["a.b", "assets.get", 3, true],
+      ["a.b", "annotations.create", 7, false],
+    ]);
+  });
+});

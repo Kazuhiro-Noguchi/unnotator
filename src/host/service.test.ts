@@ -24,6 +24,7 @@ function setup(
   list: ExtensionInfo[],
   behaviour: "ready" | "error" | "silent" = "ready",
 ) {
+  const hostLog = vi.fn();
   const ports = new Map<string, MessagePort>();
   const sent: { id: string; message: unknown }[] = [];
   const report = vi.fn();
@@ -38,6 +39,7 @@ function setup(
     locale: () => "ja",
     handle: async () => null,
     report,
+    hostLog,
     startTimeoutMs: 50,
     stopTimeoutMs: 20,
     deliverInit: (element, init, port) => {
@@ -64,6 +66,7 @@ function setup(
     container,
     sent,
     report,
+    hostLog,
     loadFrames,
     setList: (l: ExtensionInfo[]) => (current = l),
   };
@@ -84,6 +87,18 @@ describe("createExtensionHost", () => {
     expect(t.container.querySelectorAll("iframe")).toHaveLength(1);
     expect(t.host.manager.state("a.start").status).toBe("active");
     expect(t.host.manager.state("a.lazy").status).toBe("inactive");
+  });
+
+  it("有効化の時間は、デバッグのログとして hostLog に流れる（拡張機能の ID つき）", async () => {
+    const t = setup([info("a.start", { activationEvents: ["onStartup"] })]);
+    const p = t.host.startup();
+    await tick();
+    t.loadFrames();
+    await p;
+    expect(t.hostLog).toHaveBeenCalledTimes(1);
+    const [id, level, message] = t.hostLog.mock.calls[0] ?? [];
+    expect([id, level]).toEqual(["a.start", "debug"]);
+    expect(message).toMatch(/^activated in \d+ ms$/);
   });
 
   it("枠の src は @host の起動用ページで、モジュールの URL は main", async () => {
@@ -329,5 +344,50 @@ describe("制限モードの門（ExtensionHost）", () => {
     expect(t.host.manager.state("a.lazy").status).toBe("inactive");
     expect(t.host.blockedCounts().get("a.lazy")).toBe(1);
     expect(t.container.querySelectorAll("iframe")).toHaveLength(0);
+  });
+
+  it("onStartup の読み込みの最中だけ、loading が真になる（変化は購読で知らせる）", async () => {
+    const t = setup([info("a.start", { activationEvents: ["onStartup"] })]);
+    const seen: boolean[] = [];
+    t.host.onDidChangeLoading(() => seen.push(t.host.loading()));
+    expect(t.host.loading()).toBe(false);
+    const p = t.host.startup();
+    await tick();
+    expect(t.host.loading()).toBe(true);
+    t.loadFrames();
+    await p;
+    expect(t.host.loading()).toBe(false);
+    expect(seen).toEqual([true, false]);
+  });
+
+  it("読み込む拡張機能が無いとき（onStartup なし・制限中）は、loading を立てない", async () => {
+    const none = setup([info("a.lazy", {})]);
+    const seen: boolean[] = [];
+    none.host.onDidChangeLoading(() => seen.push(none.host.loading()));
+    await none.host.startup();
+    expect(seen).toEqual([]);
+
+    const restricted = setup([
+      info("a.start", { activationEvents: ["onStartup"] }),
+    ]);
+    restricted.host.setRestricted(true);
+    const seenRestricted: boolean[] = [];
+    restricted.host.onDidChangeLoading(() =>
+      seenRestricted.push(restricted.host.loading()),
+    );
+    await restricted.host.startup();
+    expect(seenRestricted).toEqual([]);
+  });
+
+  it("失敗しても、loading は必ず戻る", async () => {
+    const t = setup(
+      [info("a.start", { activationEvents: ["onStartup"] })],
+      "error",
+    );
+    await t.host.startup().catch(() => {});
+    await tick();
+    t.loadFrames();
+    await tick();
+    expect(t.host.loading()).toBe(false);
   });
 });

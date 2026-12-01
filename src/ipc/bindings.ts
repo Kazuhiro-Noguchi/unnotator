@@ -43,11 +43,8 @@ export const commands = {
 	extProjectFileRead: (extId: string, relPath: string, options?: InvokeOptions) => __TAURI_INVOKE<number[] | null>("ext_project_file_read", { extId, relPath }, options),
 	extProjectFileWrite: (extId: string, relPath: string, data: number[], options?: InvokeOptions) => __TAURI_INVOKE<null>("ext_project_file_write", { extId, relPath, data }, options),
 	extLog: (extId: string, level: string, message: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("ext_log", { extId, level, message }, options),
+	extHostLog: (extId: string, level: string, message: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("ext_host_log", { extId, level, message }, options),
 	extOutputTail: (extId: string, maxLines: number | null, options?: InvokeOptions) => __TAURI_INVOKE<OutputLineDto[]>("ext_output_tail", { extId, maxLines }, options),
-	devmodeGet: (options?: InvokeOptions) => __TAURI_INVOKE<DevModeDto>("devmode_get", undefined, options),
-	devmodeSet: (enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("devmode_set", { enabled }, options),
-	devmodeAddFolder: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("devmode_add_folder", { path }, options),
-	devmodeRemoveFolder: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("devmode_remove_folder", { path }, options),
 	mediaRulesOverride: (extension: string, mediaType: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("media_rules_override", { extension, mediaType }, options),
 	blobDir: (options?: InvokeOptions) => __TAURI_INVOKE<string>("blob_dir", undefined, options),
 	/**
@@ -136,7 +133,6 @@ export const commands = {
 /** Events */
 export const events = {
 	assetsChanged: makeEvent<AssetsChanged, AssetsChanged>("assets-changed"),
-	devExtensionChanged: makeEvent<DevExtensionChanged, DevExtensionChanged>("dev-extension-changed"),
 	extensionOutputEvent: makeEvent<ExtensionOutputEvent, ExtensionOutputEvent>("extension-output-event"),
 	extensionsChanged: makeEvent<ExtensionsChanged, ExtensionsChanged>("extensions-changed"),
 	permissionsChanged: makeEvent<PermissionsChanged, PermissionsChanged>("permissions-changed"),
@@ -457,15 +453,6 @@ export type CoreKey = {
 	default_json: string,
 };
 
-export type DevExtensionChanged = {
-	id: string,
-};
-
-export type DevModeDto = {
-	enabled: boolean,
-	folders: string[],
-};
-
 export type Direction = "prev" | "next";
 
 /**  設定の実効値と、どの段のものか。 */
@@ -713,7 +700,7 @@ export type ExtensionEntryDto = ExtensionEntryDto_Serialize | ExtensionEntryDto_
 export type ExtensionEntryDto_Deserialize = {
 	id: string,
 	version: string,
-	/**  `installed` / `dev` */
+	/**  `installed` */
 	origin: string,
 	/**  `enabled` / `disabled` / `invalid` */
 	status: string,
@@ -732,6 +719,13 @@ export type ExtensionEntryDto_Deserialize = {
 	 *  画面は `<img>` として読む（スクリプトは動かない）。読めなければ、画面が代わりの絵を出す。
 	 */
 	icon?: string | null,
+	/**
+	 *  詳細の説明（Markdown）。拡張機能のフォルダの `README.<言語>.md`、無ければ `README.md`（64KB まで）。
+	 *  契約（マニフェスト）は変えず、パッケージの中のファイルとして置く。画面が、安全な形に描く。
+	 */
+	readme?: string | null,
+	/**  更新履歴（Markdown）。`CHANGELOG.<言語>.md`、無ければ `CHANGELOG.md`。読み方は `readme` と同じ。 */
+	changelog?: string | null,
 	/**  宣言した権限と、その強さ（一覧の 1 回の呼び出しで足りるようにする）。 */
 	declared_permissions: PermissionInfoDto[],
 };
@@ -739,7 +733,7 @@ export type ExtensionEntryDto_Deserialize = {
 export type ExtensionEntryDto_Serialize = {
 	id: string,
 	version: string,
-	/**  `installed` / `dev` */
+	/**  `installed` */
 	origin: string,
 	/**  `enabled` / `disabled` / `invalid` */
 	status: string,
@@ -758,6 +752,13 @@ export type ExtensionEntryDto_Serialize = {
 	 *  画面は `<img>` として読む（スクリプトは動かない）。読めなければ、画面が代わりの絵を出す。
 	 */
 	icon: string | null,
+	/**
+	 *  詳細の説明（Markdown）。拡張機能のフォルダの `README.<言語>.md`、無ければ `README.md`（64KB まで）。
+	 *  契約（マニフェスト）は変えず、パッケージの中のファイルとして置く。画面が、安全な形に描く。
+	 */
+	readme: string | null,
+	/**  更新履歴（Markdown）。`CHANGELOG.<言語>.md`、無ければ `CHANGELOG.md`。読み方は `readme` と同じ。 */
+	changelog: string | null,
 	/**  宣言した権限と、その強さ（一覧の 1 回の呼び出しで足りるようにする）。 */
 	declared_permissions: PermissionInfoDto[],
 };
@@ -768,7 +769,7 @@ export type ExtensionOutputEvent = {
 };
 
 export type ExtensionsChanged = {
-	/**  `install` / `remove` / `state` / `dev` / `startup` */
+	/**  `install` / `remove` / `state` / `startup` */
 	reason: string,
 };
 
@@ -1100,6 +1101,8 @@ export type OutputLineDto = {
 	at_ms: number | null,
 	level: string,
 	text: string,
+	/**  発生元: `extension`（拡張機能の `host.log`）/ `app`（アプリ本体。拡張機能についての計測は、その拡張機能の `ext_id` で、アプリ自身のログは `@app`）/ `python`（Python ワーカーのログ） */
+	source: string,
 };
 
 /**  `extension_inspect` の結果（`data-model.md` の `PackageSummary`。導入しない）。 */

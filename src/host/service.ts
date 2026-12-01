@@ -16,7 +16,7 @@ import {
   type IsolationDeps,
   type IsolationRecord,
 } from "./isolation";
-import { createMetrics, type Metrics } from "./metrics";
+import { createMetrics, DEBUG_CALL_MS, type Metrics } from "./metrics";
 import { versionSatisfies } from "./semver";
 
 /** 005 の `extension_list` + `extension_get` を合わせたもの。 */
@@ -55,10 +55,21 @@ export interface ExtensionHostDeps {
   onLog?(extensionId: string, value: unknown): void;
   /** 拡張機能ごとのログ・失敗・拒否・警告の記録（問題ビュー。FR-022）。 */
   record?(record: IsolationRecord): void;
+  /**
+   * アプリ本体が、拡張機能について出すログ（計測。FR-023）。「出力」に、拡張機能自身のログと一緒に出る。
+   * レベルの絞り込み（設定 `ui.logLevel`）は、受け取る側が行う。
+   */
+  hostLog?(
+    extId: string,
+    level: "debug" | "info" | "warn" | "error",
+    message: string,
+  ): void;
   /** 失敗の閾値・期間・ping（US5）。 */
   isolation?: Pick<IsolationDeps, "threshold" | "windowMs" | "pingTimeoutMs">;
   /** 応答の監視の間隔。0 で監視しない。既定は 10 秒。 */
   pingIntervalMs?: number;
+  /** 起動を 1 つ始めるごとに画面へ処理を譲る（`ActivationDeps.yieldToUi`）。 */
+  yieldToUi?(): Promise<void>;
 }
 
 const DEFAULT_MIRROR: Record<string, unknown> = {
@@ -74,7 +85,7 @@ export interface ExtensionHost {
   readonly frames: FrameManager;
   /** 失敗の隔離（失敗数・自動停止・ping）。 */
   readonly isolation: Isolation;
-  /** 拡張機能ごとの計測（開発者モードで見る。FR-023）。 */
+  /** 拡張機能ごとの計測（FR-023）。 */
   readonly metrics: Metrics;
   /** 登録簿の一覧を読み直す。無効・削除になったものは止める。 */
   refresh(): Promise<void>;
@@ -84,6 +95,9 @@ export interface ExtensionHost {
   onDidRefresh(listener: (infos: readonly ExtensionInfo[]) => void): () => void;
   /** 起動時: 一覧を読み、`onStartup` の拡張機能を有効にする。 */
   startup(): Promise<void>;
+  /** `onStartup` の拡張機能を読み込んでいる最中か（画面の「拡張機能を読み込んでいます」）。 */
+  loading(): boolean;
+  onDidChangeLoading(listener: () => void): () => void;
   trigger(event: string): Promise<void>;
   /** 制限モードの入り切り（`ActivationManager.setRestricted`）。 */
   setRestricted(on: boolean): void;
@@ -144,12 +158,30 @@ export function createExtensionHost(deps: ExtensionHostDeps): ExtensionHost {
   const stopTimeoutMs = deps.stopTimeoutMs ?? 5000;
 
   const metrics = createMetrics({
-    onSlow: (id, method, ms) =>
+    onSlow: (id, method, ms) => {
       deps.record?.({
         extId: id,
         kind: "warn",
         message: `${method} took ${Math.round(ms)} ms`,
-      }),
+      });
+      deps.hostLog?.(
+        id,
+        "warn",
+        `slow call: ${method} took ${Math.round(ms)} ms`,
+      );
+    },
+    onCall: (id, method, ms, ok) => {
+      if (!ok)
+        deps.hostLog?.(
+          id,
+          "error",
+          `call failed: ${method} (${Math.round(ms)} ms)`,
+        );
+      else if (ms >= DEBUG_CALL_MS)
+        deps.hostLog?.(id, "debug", `call: ${method} ${Math.round(ms)} ms`);
+    },
+    onActivation: (id, ms) =>
+      deps.hostLog?.(id, "debug", `activated in ${Math.round(ms)} ms`),
   });
 
   const isolation = createIsolation({
@@ -336,7 +368,29 @@ export function createExtensionHost(deps: ExtensionHostDeps): ExtensionHost {
     start,
     stop,
     satisfies: versionSatisfies,
+    ...(deps.yieldToUi === undefined ? {} : { yieldToUi: deps.yieldToUi }),
   });
+
+  // `onStartup` の読み込みの最中か。読み込む拡張機能が無ければ、立てない（画面が一瞬ちらつかないように）。
+  let loadingCount = 0;
+  const loadingListeners = new Set<() => void>();
+  const emitLoading = () => {
+    for (const listener of [...loadingListeners]) listener();
+  };
+  async function triggerStartup(): Promise<void> {
+    if (manager.pendingCount("onStartup") === 0) {
+      await manager.trigger("onStartup");
+      return;
+    }
+    loadingCount += 1;
+    emitLoading();
+    try {
+      await manager.trigger("onStartup");
+    } finally {
+      loadingCount -= 1;
+      emitLoading();
+    }
+  }
 
   async function refresh(): Promise<void> {
     const list = await deps.list();
@@ -402,9 +456,15 @@ export function createExtensionHost(deps: ExtensionHostDeps): ExtensionHost {
     async startup() {
       await refresh();
       startMonitor();
-      await manager.trigger("onStartup");
+      await triggerStartup();
     },
-    trigger: (event) => manager.trigger(event),
+    loading: () => loadingCount > 0,
+    onDidChangeLoading(listener) {
+      loadingListeners.add(listener);
+      return () => void loadingListeners.delete(listener);
+    },
+    trigger: (event) =>
+      event === "onStartup" ? triggerStartup() : manager.trigger(event),
     setRestricted: (on) => manager.setRestricted(on),
     blockedCounts: () => manager.blockedCounts(),
     onDidChangeBlocked: (listener) => manager.onDidChangeBlocked(listener),

@@ -48,6 +48,11 @@ export interface ActivationDeps {
   /** `deactivate` を呼び、枠を取り除く。応答しないことがある。 */
   stop(id: string): Promise<void>;
   satisfies(range: string, version: string): boolean;
+  /**
+   * 起動を 1 つ始めるたびに、画面に処理を譲る（拡張機能をまとめて起動しても、画面が固まらないように）。
+   * 無ければ譲らない（試験）。
+   */
+  yieldToUi?(): Promise<void>;
 }
 
 export interface Disposable {
@@ -215,7 +220,24 @@ export class ActivationManager {
       (d) => d.enabled && d.activationEvents.includes(event),
     );
     const explicit = isExplicitEvent(event);
-    await Promise.all(targets.map((d) => this.activate(d.id, { explicit })));
+    const running: Promise<void>[] = [];
+    for (const d of targets) {
+      running.push(this.activate(d.id, { explicit }));
+      // 1 つ始めるごとに画面へ譲る（起動の完了は待たない）。
+      await this.deps.yieldToUi?.();
+    }
+    await Promise.all(running);
+  }
+
+  /** `event` で、これから起動する拡張機能の数（制限で止まるもの・すでに起動しているものは数えない）。 */
+  pendingCount(event: string): number {
+    if (this.isRestricted && !isExplicitEvent(event)) return 0;
+    return [...this.descriptors.values()].filter(
+      (d) =>
+        d.enabled &&
+        d.activationEvents.includes(event) &&
+        this.states.get(d.id)?.status !== "active",
+    ).length;
   }
 
   /** 有効にする。同時に何度呼んでも 1 回。失敗は状態に残り、例外は投げない。 */

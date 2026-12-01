@@ -46,6 +46,8 @@ importers:
         specifier: ^5.1.1
         version: 5.1.1(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.3.8(@types/node@26.6.11))
 
+  packages/frame-runtime: {}
+
   packages/plugin-api: {}
 
 packages:

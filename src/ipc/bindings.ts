@@ -48,6 +48,36 @@ export const commands = {
 	devmodeRemoveFolder: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("devmode_remove_folder", { path }, options),
 	mediaRulesOverride: (extension: string, mediaType: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("media_rules_override", { extension, mediaType }, options),
 	blobDir: (options?: InvokeOptions) => __TAURI_INVOKE<string>("blob_dir", undefined, options),
+	/**
+	 *  拡張機能の Python 要求。ワーカーが無ければ、環境を整えて起動する。結果が来るまで待つ。
+	 * 
+	 *  `request_key` は、TS のホストが付ける一意の文字列（キャンセルと進捗の対応に使う）。
+	 *  結果は JSON のテキスト（`$blob` は、コアが発行した ID に置き換わっている）。
+	 */
+	extPythonRequest: (extId: string, method: string, paramsJson: string, requestKey: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("ext_python_request", { extId, method, paramsJson, requestKey }, options),
+	/**
+	 *  要求のキャンセル。権限が無ければ、何もしない（拒否）。存在しない・終わった要求は、何もせず成功する。
+	 *  取り消せるのは、同じ拡張機能が出した要求だけ（別の拡張機能の鍵は届かない）。
+	 */
+	extPythonCancel: (extId: string, requestKey: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("ext_python_cancel", { extId, requestKey }, options),
+	/**
+	 *  ブロブを範囲で読む（`python.readBlob`）。持ち主の拡張機能だけが読める。最後まで読んだら、ブロブは消える。
+	 *  `python.spawn` が無ければ、何も読まない。
+	 */
+	extPythonReadBlob: (extId: string, blobId: string, offset: number | null, length: number | null, options?: InvokeOptions) => __TAURI_INVOKE<PythonBlobChunk>("ext_python_read_blob", { extId, blobId, offset, length }, options),
+	/**  すべてのワーカーの状態（拡張機能の管理・ジョブ・問題が使う）。 */
+	pythonState: (options?: InvokeOptions) => __TAURI_INVOKE<WorkerStatusDto_Serialize[]>("python_state", undefined, options),
+	/**  手動の再試行（`EnvFailed`・`Disabled` だけ。履歴は消える）。 */
+	pythonRetry: (extId: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("python_retry", { extId }, options),
+	/**  利用者の操作でワーカーを止める（次の要求で、また起動する）。 */
+	pythonStop: (extId: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("python_stop", { extId }, options),
+	/**  拡張機能ごとのワーカーのログの末尾（出力ビューが使う）。 */
+	pythonLogTail: (extId: string, maxBytes: number | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("python_log_tail", { extId, maxBytes }, options),
+	/**
+	 *  起動の方針（制限モードの入口。011 が、プロジェクトの信頼の判断で呼ぶ）。
+	 *  `deny_all` にすると、新しい起動が止まり、動いているワーカーも止まる。
+	 */
+	pythonSetPolicy: (denyAll: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("python_set_policy", { denyAll }, options),
 	projectOpen: (folder: string, create: boolean, options?: InvokeOptions) => __TAURI_INVOKE<OpenResult_Serialize>("project_open", { folder, create }, options),
 	projectClose: (action: CloseChoice | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("project_close", { action }, options),
 	projectSave: (options?: InvokeOptions) => __TAURI_INVOKE<SaveState_Serialize>("project_save", undefined, options),
@@ -99,6 +129,9 @@ export const events = {
 	permissionsChanged: makeEvent<PermissionsChanged, PermissionsChanged>("permissions-changed"),
 	projectChanged: makeEvent<ProjectChanged, ProjectChanged>("project-changed"),
 	projectStateChanged: makeEvent<ProjectStateChanged_Serialize, ProjectStateChanged_Deserialize>("project-state-changed"),
+	pythonJobEvent: makeEvent<PythonJobEvent, PythonJobEvent>("python-job-event"),
+	pythonProgressEvent: makeEvent<PythonProgressEvent_Serialize, PythonProgressEvent_Deserialize>("python-progress-event"),
+	pythonStateEvent: makeEvent<PythonStateEvent_Serialize, PythonStateEvent_Deserialize>("python-state-event"),
 	scanProgressEvent: makeEvent<ScanProgressEvent, ScanProgressEvent>("scan-progress-event"),
 	settingsChangedEvent: makeEvent<SettingsChangedEvent, SettingsChangedEvent>("settings-changed-event"),
 };
@@ -788,6 +821,8 @@ export type ItemStatusDto = {
 	status: Status,
 };
 
+export type JobPhaseDto = "Started" | "Finished" | "Failed" | "Cancelled";
+
 /**  使用中のラベルを削除するときの扱い。 */
 export type LabelDisposition = 
 /**  使っているものの `label_id` を別のラベルへ付け替える。 */
@@ -1104,6 +1139,60 @@ export type ProjectStateChanged_Deserialize = SaveState_Deserialize;
 
 /**  未保存の状態。適用・Undo・Redo・保存の開始と終了のあとに通知する。 */
 export type ProjectStateChanged_Serialize = SaveState_Serialize;
+
+/**  ブロブの 1 区間。`done` は、最後まで読んだ（ブロブは消えた）こと。 */
+export type PythonBlobChunk = {
+	bytes: number[],
+	done: boolean,
+};
+
+/**  Python 関連の IPC の失敗。`code` は `protocol.ts` の `ErrorCodes` と同じ値（権限の失敗は -33004）。 */
+export type PythonError = PythonError_Serialize | PythonError_Deserialize;
+
+/**  Python 関連の IPC の失敗。`code` は `protocol.ts` の `ErrorCodes` と同じ値（権限の失敗は -33004）。 */
+export type PythonError_Deserialize = {
+	code: number | null,
+	message: string,
+	/**  構造化した詳細（JSON のテキスト）。 */
+	data_json?: string | null,
+};
+
+/**  Python 関連の IPC の失敗。`code` は `protocol.ts` の `ErrorCodes` と同じ値（権限の失敗は -33004）。 */
+export type PythonError_Serialize = {
+	code: number | null,
+	message: string,
+	/**  構造化した詳細（JSON のテキスト）。 */
+	data_json: string | null,
+};
+
+export type PythonJobEvent = {
+	ext_id: string,
+	request_key: string,
+	method: string,
+	phase: JobPhaseDto,
+};
+
+export type PythonProgressEvent = PythonProgressEvent_Serialize | PythonProgressEvent_Deserialize;
+
+export type PythonProgressEvent_Deserialize = {
+	ext_id: string,
+	request_key: string,
+	fraction?: number | null,
+	message?: string | null,
+};
+
+export type PythonProgressEvent_Serialize = {
+	ext_id: string,
+	request_key: string,
+	fraction: number | null,
+	message: string | null,
+};
+
+export type PythonStateEvent = PythonStateEvent_Serialize | PythonStateEvent_Deserialize;
+
+export type PythonStateEvent_Deserialize = WorkerStatusDto_Deserialize;
+
+export type PythonStateEvent_Serialize = WorkerStatusDto_Serialize;
 
 /**  復元の候補の情報（確認の表示に使う）。 */
 export type RecoveryCandidate = RecoveryCandidate_Serialize | RecoveryCandidate_Deserialize;
@@ -1495,6 +1584,34 @@ export type ViewSpec_Serialize = {
 };
 
 export type WorkUnitDto = "asset" | "item";
+
+export type WorkerReasonDto = {
+	code: string,
+	/**  構造化した詳細（JSON のテキスト）。文言は持たない（011 が i18n で作る）。 */
+	detail_json: string,
+};
+
+export type WorkerStateDto = "EnvMissing" | "Syncing" | "Stopped" | "Starting" | "Ready" | "Busy" | "Stopping" | "Crashed" | "EnvFailed" | "Disabled";
+
+export type WorkerStatusDto = WorkerStatusDto_Serialize | WorkerStatusDto_Deserialize;
+
+export type WorkerStatusDto_Deserialize = {
+	ext_id: string,
+	state: WorkerStateDto,
+	since_ms: number | null,
+	reason?: WorkerReasonDto | null,
+	in_flight: number,
+	restarts_in_window: number,
+};
+
+export type WorkerStatusDto_Serialize = {
+	ext_id: string,
+	state: WorkerStateDto,
+	since_ms: number | null,
+	reason: WorkerReasonDto | null,
+	in_flight: number,
+	restarts_in_window: number,
+};
 
 /* Tauri Specta runtime */
 type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;

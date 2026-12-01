@@ -20,7 +20,12 @@ export const FORBIDDEN_TERMS = [
   "デコード",
 ];
 
-const SCAN_DIRS = ["crates/core/src", "src-tauri/src", "src"];
+const SCAN_DIRS = [
+  "crates/core/src",
+  "crates/worker/src",
+  "src-tauri/src",
+  "src",
+];
 const EXTENSIONS = [".rs", ".ts", ".tsx", ".css"];
 // 生成物は対象外（元の Rust 側が検査される）。
 const SKIP_FILES = new Set(["src/ipc/bindings.ts"]);

@@ -279,3 +279,23 @@ fn asset_and_item_rows_include_metadata_and_attributes() {
     assert_eq!(item.provider, "com.example.doc/pages");
     assert_eq!(item.status, unnotator_core::command::Status::Done);
 }
+
+#[test]
+fn annotation_total_counts_the_filtered_rows_ignoring_limit_and_offset() {
+    let (_dir, mut store) = new_project(&["a1", "a2"]);
+    for _ in 0..3 {
+        store.apply_command(create_annotation("a1", r#"{"x":1}"#)).unwrap();
+    }
+    store.apply_command(create_annotation("a2", r#"{"x":2}"#)).unwrap();
+    let all = store.ext_annotations_total(&ExtAnnotationFilter::default()).unwrap();
+    assert_eq!(all, 4);
+    let a1 = ExtAnnotationFilter { asset_id: Some("a1".into()), ..Default::default() };
+    assert_eq!(store.ext_annotations_total(&a1).unwrap(), 3);
+    // 上限・開始位置は、件数に影響しない（ページを送るときの「全部で何件」）
+    let paged = ExtAnnotationFilter { limit: Some(1), offset: Some(2), ..a1.clone() };
+    assert_eq!(store.ext_annotations(&paged).unwrap().len(), 1);
+    assert_eq!(store.ext_annotations_total(&paged).unwrap(), 3);
+    // アイテムのキーだけでは、どのアセットか決まらない（0 件）
+    let item_only = ExtAnnotationFilter { item_key: Some("page:3".into()), ..Default::default() };
+    assert_eq!(store.ext_annotations_total(&item_only).unwrap(), 0);
+}

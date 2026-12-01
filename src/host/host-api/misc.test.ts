@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { Registrations } from "../activation";
 import { createManifestIndex } from "./manifests";
-import { fakeShell, setup } from "./test-support";
+import { fakeShell, gateAllowing, setup } from "./test-support";
 
 const EXT = "com.example.a";
 const manifest = JSON.stringify({
@@ -338,14 +338,235 @@ describe("projectFiles", () => {
   });
 });
 
-describe("python（ワーカーが無い間）", () => {
-  it("python.request / readBlob は『利用できない』を返す（FR-019）", async () => {
-    const { call } = miscSetup();
-    await expect(call("python.request", ["m", {}])).rejects.toMatchObject({
-      code: "PythonUnavailable",
+describe("python.request", () => {
+  const ok = (value: unknown) => JSON.stringify(value);
+
+  it("IPC を呼び、結果の JSON を返す（拡張機能 ID はホストが付ける）", async () => {
+    const pythonRequest = vi.fn(async () => ok({ boxes: [{ x: 1 }] }));
+    const { call } = miscSetup({ ipc: { pythonRequest } });
+    const result = await call("python.request", ["detect", { threshold: 0.5 }]);
+    expect(result).toEqual({ boxes: [{ x: 1 }] });
+    expect(pythonRequest).toHaveBeenCalledWith(
+      EXT,
+      "detect",
+      '{"threshold":0.5}',
+      expect.any(String),
+    );
+  });
+
+  it("params を省くと null を送る", async () => {
+    const pythonRequest = vi.fn(async () => ok(null));
+    const { call } = miscSetup({ ipc: { pythonRequest } });
+    await call("python.request", ["ping"]);
+    expect(pythonRequest).toHaveBeenCalledWith(
+      EXT,
+      "ping",
+      "null",
+      expect.any(String),
+    );
+  });
+
+  it("要求ごとに違う鍵を付ける（キャンセル・進捗の対応に使う）", async () => {
+    const pythonRequest = vi.fn(
+      async (_ext: string, _method: string, _params: string, _key: string) =>
+        ok(1),
+    );
+    const { call } = miscSetup({ ipc: { pythonRequest } });
+    await call("python.request", ["a", {}]);
+    await call("python.request", ["a", {}]);
+    const keys = pythonRequest.mock.calls.map((c) => c[3]);
+    expect(new Set(keys).size).toBe(2);
+  });
+
+  it("形の悪い引数は、IPC を呼ばずに ValidationFailed", async () => {
+    const pythonRequest = vi.fn(async () => ok(1));
+    const { call } = miscSetup({ ipc: { pythonRequest } });
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    for (const args of [
+      [],
+      [""],
+      [5],
+      ["x".repeat(201)],
+      ["bad\nname"],
+      ["m", circular],
+      ["m", 10n],
+    ]) {
+      await expect(call("python.request", args)).rejects.toMatchObject({
+        code: "ValidationFailed",
+      });
+    }
+    expect(pythonRequest).not.toHaveBeenCalled();
+  });
+
+  it("ワーカーのエラーのコードを、拡張機能のエラーの名前に写す", async () => {
+    const cases: [number, string][] = [
+      [-33004, "PermissionDenied"],
+      [-33002, "WorkerCrashed"],
+      [-33003, "Timeout"],
+      [-32800, "Cancelled"],
+      [-33001, "PythonUnavailable"],
+      [-32601, "NotFound"],
+      [-32602, "ValidationFailed"],
+      [-32603, "Internal"],
+      [-33100, "Internal"],
+      [-33555, "Internal"],
+    ];
+    for (const [code, name] of cases) {
+      const pythonRequest = vi.fn(async () => {
+        throw {
+          code,
+          message: "boom",
+          data_json: '{"reason":{"code":"crashed"}}',
+        };
+      });
+      const { call } = miscSetup({ ipc: { pythonRequest } });
+      await expect(call("python.request", ["m", {}])).rejects.toMatchObject({
+        code: name,
+        message: "boom",
+        details: { code, data: { reason: { code: "crashed" } } },
+      });
+    }
+  });
+
+  it("IPC が権限の失敗（文字列のコード）を返しても、既存の写像で扱う", async () => {
+    const pythonRequest = vi.fn(async () => {
+      throw { code: "permission_denied", message: "no" };
     });
-    await expect(call("python.readBlob", ["b1"])).rejects.toMatchObject({
-      code: "PythonUnavailable",
+    const { call } = miscSetup({ ipc: { pythonRequest } });
+    await expect(call("python.request", ["m", {}])).rejects.toMatchObject({
+      code: "PermissionDenied",
+    });
+  });
+
+  it("枠が付けた鍵を、拡張機能 ID つきの要求の鍵にする", async () => {
+    const pythonRequest = vi.fn(async () => ok(1));
+    const { call } = miscSetup({ ipc: { pythonRequest } });
+    await call("python.request", ["m", {}, "abcd-1234_XY"]);
+    expect(pythonRequest).toHaveBeenCalledWith(
+      EXT,
+      "m",
+      "{}",
+      `${EXT}#abcd-1234_XY`,
+    );
+  });
+
+  it("形の悪い鍵は、IPC を呼ばずに ValidationFailed", async () => {
+    const pythonRequest = vi.fn(async () => ok(1));
+    const { call } = miscSetup({ ipc: { pythonRequest } });
+    for (const key of ["", 5, "a#b", "a b", "x".repeat(65), "日本語"]) {
+      await expect(
+        call("python.request", ["m", {}, key]),
+      ).rejects.toMatchObject({ code: "ValidationFailed" });
+    }
+    expect(pythonRequest).not.toHaveBeenCalled();
+  });
+
+  it("キャンセルの操作は、拡張機能 ID つきの鍵で IPC を呼ぶ", async () => {
+    const pythonCancel = vi.fn(async () => {});
+    const { call } = miscSetup({ ipc: { pythonCancel } });
+    await call("python.request", { op: "cancel", key: "abcd1234" });
+    expect(pythonCancel).toHaveBeenCalledWith(EXT, `${EXT}#abcd1234`);
+    for (const bad of [
+      { op: "cancel" },
+      { op: "cancel", key: "a#b" },
+      { op: "x", key: "abcd1234" },
+    ]) {
+      await expect(call("python.request", bad)).rejects.toMatchObject({
+        code: "ValidationFailed",
+      });
+    }
+    expect(pythonCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("python.spawn が無ければ、IPC の前に PermissionDenied（Python UI の入り口）", async () => {
+    const pythonRequest = vi.fn(async () => ok(1));
+    const { call } = miscSetup({
+      ipc: { pythonRequest },
+      gate: gateAllowing(),
+    });
+    await expect(call("python.request", ["m", {}])).rejects.toMatchObject({
+      code: "PermissionDenied",
+    });
+    expect(pythonRequest).not.toHaveBeenCalled();
+  });
+
+  describe("python.readBlob", () => {
+    const ID = "blob_0123456789abcdef";
+
+    it("範囲を進めながら最後まで読み、1 つの ArrayBuffer にして返す", async () => {
+      const chunks = [
+        { bytes: [1, 2, 3], done: false },
+        { bytes: [4, 5, 6], done: false },
+        { bytes: [7], done: true },
+      ];
+      const pythonReadBlob = vi.fn(
+        async (
+          _ext: string,
+          _id: string,
+          _offset: number,
+          _length: number | null,
+        ) => chunks.shift() ?? { bytes: [], done: true },
+      );
+      const { call } = miscSetup({ ipc: { pythonReadBlob } });
+      const buffer = (await call("python.readBlob", [ID])) as ArrayBuffer;
+      expect([...new Uint8Array(buffer)]).toEqual([1, 2, 3, 4, 5, 6, 7]);
+      expect(pythonReadBlob.mock.calls.map((c) => [c[0], c[1], c[2]])).toEqual([
+        [EXT, ID, 0],
+        [EXT, ID, 3],
+        [EXT, ID, 6],
+      ]);
+    });
+
+    it("空のブロブも返せる", async () => {
+      const pythonReadBlob = vi.fn(async () => ({ bytes: [], done: true }));
+      const { call } = miscSetup({ ipc: { pythonReadBlob } });
+      const buffer = (await call("python.readBlob", [ID])) as ArrayBuffer;
+      expect(buffer.byteLength).toBe(0);
+    });
+
+    it("形の悪い ID は、IPC を呼ばずに ValidationFailed", async () => {
+      const pythonReadBlob = vi.fn(async () => ({ bytes: [], done: true }));
+      const { call } = miscSetup({ ipc: { pythonReadBlob } });
+      for (const bad of [
+        undefined,
+        5,
+        "",
+        "blob_x",
+        "../etc/passwd",
+        "blob_0123456789abcdeg",
+      ]) {
+        await expect(call("python.readBlob", [bad])).rejects.toMatchObject({
+          code: "ValidationFailed",
+        });
+      }
+      expect(pythonReadBlob).not.toHaveBeenCalled();
+    });
+
+    it("見つからない（持ち主でない・読み済み・期限切れ）は NotFound", async () => {
+      const pythonReadBlob = vi.fn(async () => {
+        throw {
+          code: -32602,
+          message: "blob not found",
+          data_json: '{"reason":"not_found"}',
+        };
+      });
+      const { call } = miscSetup({ ipc: { pythonReadBlob } });
+      await expect(call("python.readBlob", [ID])).rejects.toMatchObject({
+        code: "NotFound",
+      });
+    });
+
+    it("python.spawn が無ければ、IPC の前に PermissionDenied", async () => {
+      const pythonReadBlob = vi.fn(async () => ({ bytes: [], done: true }));
+      const { call } = miscSetup({
+        ipc: { pythonReadBlob },
+        gate: gateAllowing(),
+      });
+      await expect(call("python.readBlob", [ID])).rejects.toMatchObject({
+        code: "PermissionDenied",
+      });
+      expect(pythonReadBlob).not.toHaveBeenCalled();
     });
   });
 });

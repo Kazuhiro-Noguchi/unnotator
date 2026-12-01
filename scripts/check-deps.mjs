@@ -54,6 +54,27 @@ export function checkMetadata(metadata) {
         stack.push(dep.name);
     }
   }
+  problems.push(...checkWorkerDeps(byName.get("unnotator-worker")));
+  return problems;
+}
+
+/** `async` の実行基盤は、ワーカー管理の直接の依存にしない（同期のスレッドで書く。010 の research R2）。 */
+const ASYNC_RUNTIMES = new Set(["tokio", "async-std", "smol"]);
+/** OS 固有の仕組みを呼ぶ依存。ほかの OS に入らないよう、ターゲット別に書く（010 の research R5）。 */
+const TARGET_ONLY = new Set(["libc", "windows-sys"]);
+
+function checkWorkerDeps(worker) {
+  const problems = [];
+  for (const dep of worker?.dependencies ?? []) {
+    if (ASYNC_RUNTIMES.has(dep.name))
+      problems.push(
+        `unnotator-worker が非同期の実行基盤に直接依存している: ${dep.name}`,
+      );
+    if (TARGET_ONLY.has(dep.name) && !dep.target)
+      problems.push(
+        `unnotator-worker の ${dep.name} は、ターゲット別（[target.'cfg(...)'.dependencies]）でなければならない`,
+      );
+  }
   return problems;
 }
 

@@ -60,7 +60,15 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest
-      - run: cargo nextest run --workspace
+      # 010: Python ワーカーの環境の構築の試験は、uv があるときだけ動く（UNNO_TEST_UV=1）。
+      # uv は Python 本体を取得しない設定で使う（ランナーに入っている Python を使う）。
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.9.22"
+      - name: cargo nextest
+        env:
+          UNNO_TEST_UV: "1"
+        run: cargo nextest run --workspace
 
       # 実機の WebView での `unno://` の診断（S-01）。同じジョブで続けて動かし、ビルドの成果物を使い回す。
       # 結果は標準出力の UNNO_SELFTEST_RESULT。失敗は、ジョブの失敗になる（終了コードが 0 でなければ）。

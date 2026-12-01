@@ -340,7 +340,13 @@ export class HostChannel {
           ? (error as { code: string }).code
           : "Internal";
       const msg = error instanceof Error ? error.message : String(error);
-      this.port.postMessage({ t: "res", id, ok: false, code, msg });
+      // 構造化した詳細（`UnnotatorError.details`）があれば、一緒に返す
+      const details = (error as { details?: unknown })?.details;
+      this.port.postMessage(
+        details === undefined
+          ? { t: "res", id, ok: false, code, msg }
+          : { t: "res", id, ok: false, code, msg, d: details },
+      );
     }
   }
 }

@@ -3,6 +3,7 @@
 //! 型は、解決と登録に必要な項目だけを持つ。マニフェストの正本は、契約のスキーマ
 //! （`crates/extensions/schema/unnotator-plugin.schema.json`）で、ここでは再定義しない。
 
+pub mod python;
 pub mod schema;
 pub mod text;
 
@@ -33,6 +34,16 @@ pub struct Manifest {
 }
 
 impl Manifest {
+    /// `python` セクションを型付きで読む（無ければ `None`。あっても形が正しくなければエラー）。
+    pub fn python_section(
+        &self,
+    ) -> Result<Option<python::PythonSection>, crate::error::ExtensionError> {
+        self.python
+            .as_ref()
+            .map(python::PythonSection::from_value)
+            .transpose()
+    }
+
     /// JSON から、必要な項目を取り出す。スキーマの検証は別（`parse_manifest`）で、ここは形の最低限だけを見る。
     pub fn from_value(raw: Value) -> Result<Self, String> {
         let obj = raw

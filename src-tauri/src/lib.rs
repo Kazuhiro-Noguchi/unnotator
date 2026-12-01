@@ -5,6 +5,8 @@ pub mod commands;
 pub mod extension_commands;
 pub mod open_commands;
 pub mod project_commands;
+pub mod python_bridge;
+pub mod python_commands;
 pub mod query_commands;
 pub mod selftest;
 pub mod settings_commands;
@@ -20,7 +22,7 @@ use std::time::Instant;
 
 use specta_typescript::Typescript;
 use tauri::Manager;
-use tauri_specta::{Builder, collect_commands, collect_events};
+use tauri_specta::{Builder, Event, collect_commands, collect_events};
 
 static PROCESS_START: OnceLock<Instant> = OnceLock::new();
 
@@ -68,6 +70,14 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             extension_commands::devmode_remove_folder,
             extension_commands::media_rules_override,
             extension_commands::blob_dir,
+            python_commands::ext_python_request,
+            python_commands::ext_python_cancel,
+            python_commands::ext_python_read_blob,
+            python_commands::python_state,
+            python_commands::python_retry,
+            python_commands::python_stop,
+            python_commands::python_log_tail,
+            python_commands::python_set_policy,
             project_commands::project_open,
             project_commands::project_close,
             project_commands::project_save,
@@ -118,7 +128,10 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             settings_commands::SettingsChangedEvent,
             extension_commands::ExtensionsChanged,
             extension_commands::PermissionsChanged,
-            extension_commands::DevExtensionChanged
+            extension_commands::DevExtensionChanged,
+            python_commands::PythonStateEvent,
+            python_commands::PythonProgressEvent,
+            python_commands::PythonJobEvent
         ])
 }
 
@@ -191,10 +204,16 @@ pub fn run() {
                     blobs,
                     unnotator_core::serve::PreviewCache::new(paths.previews_dir()),
                 );
-                let runtime = extension_commands::ExtensionRuntime::new(paths, &serve);
+                let runtime = extension_commands::ExtensionRuntime::new(paths.clone(), &serve);
+                app.manage(python_commands::PythonRuntime::new(app.handle().clone(), paths));
                 app.manage(serve);
                 app.manage(runtime);
                 extension_commands::start_dev_watch(app.handle());
+                // 設定の変更を、宣言しているキーが変わった拡張機能のワーカーへ伝える
+                let settings_app = app.handle().clone();
+                settings_commands::SettingsChangedEvent::listen(app, move |event| {
+                    python_commands::settings_changed(&settings_app, &event.payload.0.keys);
+                });
                 Ok(())
             })
             .build(tauri::generate_context!());
@@ -224,6 +243,11 @@ fn divert_quit(app: &tauri::AppHandle) -> bool {
 
 /// Dock の「終了」などは、ウィンドウの閉じる要求を通らずに終了の要求になる。
 fn on_run_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
+    // アプリが終わるとき、Python ワーカーを止める（`shutdown` → `exit` → 猶予のあとに強制終了）
+    if matches!(event, tauri::RunEvent::Exit) {
+        python_commands::stop_all(app);
+        return;
+    }
     if let tauri::RunEvent::ExitRequested {
         api, code: None, ..
     } = event

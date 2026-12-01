@@ -15,7 +15,7 @@ use crate::registry::ExtensionEntry;
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PermissionVerdict {
     Allowed,
-    /// 宣言していて、同意が無い。`warning` は、警告つきで確認すべきもの（`network`）。
+    /// 宣言していて、同意が無い。`warning` は、警告つきで確認すべきもの（`network`・`python.spawn`）。
     NeedsConsent {
         warning: bool,
     },
@@ -30,7 +30,8 @@ pub struct PendingPermission {
 }
 
 fn needs_warning(permission: &str) -> bool {
-    permission == "network"
+    // `python.spawn` は、ユーザーの権限で任意のコードを実行できる強い権限（設計書 5.1 の信頼モデル）
+    matches!(permission, "network" | "python.spawn")
 }
 
 pub struct ConsentStore {

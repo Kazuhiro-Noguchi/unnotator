@@ -298,3 +298,83 @@ fn table_covers_the_host_api_surface() {
         assert!(methods.contains(required), "表に無い: {required}");
     }
 }
+
+// --- 010: ワーカー → コアの `host/*`（`workerMethods` の表）---
+
+#[test]
+fn worker_methods_need_the_read_permissions() {
+    for (method, permission) in [
+        ("host/getAsset", "assets.read"),
+        ("host/queryAnnotations", "annotations.read"),
+        ("host/listLabels", "labels.read"),
+    ] {
+        assert_eq!(gate::required_for_worker_method(method), Ok(permission), "{method}");
+    }
+}
+
+#[test]
+fn worker_methods_table_names_only_known_permissions_and_no_writes() {
+    let t = table();
+    let known: BTreeSet<&str> = t["permissions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    let worker = t["workerMethods"].as_object().expect("workerMethods の表がある");
+    assert_eq!(worker.len(), 3, "読み取りの 3 つだけ");
+    for (name, value) in worker {
+        assert!(name.starts_with("host/"), "{name}");
+        let permission = value.as_str().expect("権限の名前");
+        assert!(known.contains(permission), "{name} -> {permission}");
+        assert!(permission.ends_with(".read"), "ワーカーに書き込みの権限は無い: {name} -> {permission}");
+    }
+}
+
+#[test]
+fn unknown_worker_methods_are_refused() {
+    for method in ["host/applyCommand", "host/writeAnnotation", "host/", "getAsset", "assets.get", ""] {
+        assert!(
+            matches!(gate::required_for_worker_method(method), Err(GateError::UnknownMethod(_))),
+            "{method:?}"
+        );
+    }
+}
+
+#[test]
+fn worker_method_checks_follow_declaration_consent_and_enabled() {
+    let tmp = TempDir::new();
+    let mut consent = store(&tmp);
+    // 宣言していない
+    let e = entry(&["labels.read"]);
+    assert!(matches!(
+        gate::check_worker_method(&consent, &e, "host/getAsset"),
+        Err(GateError::Denied { .. })
+    ));
+    // 宣言したが、同意が無い
+    assert!(matches!(
+        gate::check_worker_method(&consent, &e, "host/listLabels"),
+        Err(GateError::NeedsConsent { .. })
+    ));
+    // 同意した
+    consent.grant(&e, &["labels.read".to_owned()]).unwrap();
+    assert_eq!(gate::check_worker_method(&consent, &e, "host/listLabels"), Ok(()));
+    // 有効でない拡張機能は、同意があっても何も許されない
+    let off = entry_with(&["labels.read"], true);
+    consent.grant(&off, &["labels.read".to_owned()]).unwrap();
+    assert_eq!(
+        gate::check_worker_method(&consent, &off, "host/listLabels"),
+        Err(GateError::Disabled)
+    );
+    // 表にないメソッド
+    assert!(matches!(
+        gate::check_worker_method(&consent, &e, "host/applyCommand"),
+        Err(GateError::UnknownMethod(_))
+    ));
+}
+
+#[test]
+fn python_host_methods_need_python_spawn() {
+    assert_eq!(gate::required_for_method("python.request"), Ok(Some("python.spawn")));
+    assert_eq!(gate::required_for_method("python.readBlob"), Ok(Some("python.spawn")));
+}

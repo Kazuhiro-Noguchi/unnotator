@@ -21,6 +21,10 @@ import {
   createPermissionGate,
   type PermissionGate,
 } from "./permissions";
+import {
+  createPythonProgressBridge,
+  type PythonProgressBridge,
+} from "./python-progress";
 import { createHostState, type HostState, MIRROR_KEYS } from "./state";
 import { createTypeChecks } from "./type-checks";
 
@@ -55,6 +59,8 @@ export interface HostApp {
   readonly state: HostState;
   /** 変更の通知（シェルの購読者と枠の両方へ）。 */
   readonly changes: ChangeBridge;
+  /** Python ワーカーの進捗を、要求の持ち主の枠へ届ける。 */
+  readonly pythonProgress: PythonProgressBridge;
   readonly gate: PermissionGate;
   /** 候補（仮の状態。FR-025〜027）。 */
   readonly suggestions: SuggestionStore;
@@ -112,6 +118,7 @@ export function createHostApp(deps: HostAppDeps): HostApp {
   });
 
   const changes = createChangeBridge({ allowed });
+  const pythonProgress = createPythonProgressBridge();
   const suggestions = createSuggestionStore({
     apply: async (source, command) => {
       const set = await deps.ipc.applyCommand(source, command);
@@ -154,6 +161,7 @@ export function createHostApp(deps: HostAppDeps): HostApp {
   const app: HostApp = {
     state,
     changes,
+    pythonProgress,
     gate,
     suggestions,
     selection,
@@ -168,9 +176,11 @@ export function createHostApp(deps: HostAppDeps): HostApp {
         frame.channel.emit(key, value);
       const offMirror = feed.attach(frame.extensionId, emit);
       const offChanges = changes.attach(frame.extensionId, emit);
+      const offPython = pythonProgress.attach(frame.extensionId, emit);
       detaches.set(frame, () => {
         offMirror();
         offChanges();
+        offPython();
       });
       // `init` に入れた値との行き違い（作る前の変化）を補う。
       void feed.snapshot(frame.extensionId).then((all) => {

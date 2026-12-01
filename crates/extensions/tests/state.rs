@@ -20,8 +20,6 @@ fn a_missing_file_gives_the_defaults() {
     assert!(state.disabled().is_empty());
     assert!(state.pins().is_empty());
     assert!(state.media_overrides().is_empty());
-    assert!(!state.dev_mode());
-    assert!(state.active_dev_folders().is_empty());
 }
 
 #[test]
@@ -33,8 +31,6 @@ fn everything_survives_a_round_trip() {
     state
         .set_media_override(".txt", Some("com.example.text/text"))
         .unwrap();
-    state.set_dev_mode(true);
-    state.add_dev_folder(PathBuf::from("/work/my-ext"));
     state.save(&file(&tmp)).unwrap();
 
     let again = ExtensionsState::load(&file(&tmp));
@@ -46,11 +42,6 @@ fn everything_survives_a_round_trip() {
     assert_eq!(
         again.media_overrides().get(".txt").map(String::as_str),
         Some("com.example.text/text")
-    );
-    assert!(again.dev_mode());
-    assert_eq!(
-        again.active_dev_folders(),
-        vec![PathBuf::from("/work/my-ext")]
     );
 }
 
@@ -113,19 +104,20 @@ fn an_interrupted_write_keeps_the_old_content() {
 }
 
 #[test]
-fn dev_folders_are_ignored_while_dev_mode_is_off() {
-    let mut state = ExtensionsState::default();
-    state.add_dev_folder(PathBuf::from("/work/a"));
-    assert!(state.active_dev_folders().is_empty());
-    assert_eq!(
-        state.dev_folders(),
-        vec![PathBuf::from("/work/a")],
-        "記録は残る"
-    );
-    state.set_dev_mode(true);
-    assert_eq!(state.active_dev_folders(), vec![PathBuf::from("/work/a")]);
-    state.remove_dev_folder(&PathBuf::from("/work/a"));
-    assert!(state.dev_folders().is_empty());
+fn the_retired_developer_mode_keys_are_dropped_on_the_next_save() {
+    let tmp = TempDir::new();
+    std::fs::write(
+        file(&tmp),
+        r#"{"version":1,"devMode":true,"devFolders":["/work/a"],"futureKey":1}"#,
+    )
+    .unwrap();
+    let state = ExtensionsState::load(&file(&tmp));
+    state.save(&file(&tmp)).unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(file(&tmp)).unwrap()).unwrap();
+    assert!(saved.get("devMode").is_none());
+    assert!(saved.get("devFolders").is_none());
+    assert_eq!(saved["futureKey"], 1, "知らないキーは残る");
 }
 
 #[test]

@@ -1,4 +1,4 @@
-//! SC-010: 開発者モードの有無にかかわらず、拡張機能の枠の隔離は変わらない。
+//! SC-010: 拡張機能の枠の隔離は変わらない。
 //! 権限表（`host-api-permissions.json`）のメソッド名・権限名の集合を既知の一覧で固定する。
 //! 表を変えるときは、このテストの一覧も同じ変更で更新する（変更に気づくための固定）。
 
@@ -155,13 +155,14 @@ const COMMANDS: &[&str] = &[
 
 /// 枠の経路（`ext_*`）の IPC の集合も固定する。新しく増やすときは、`ext_check_method` を通すか、
 /// 画面専用であることを確かめてから、この一覧を更新する。
-/// `ext_output_tail` は画面（出力ビュー）専用で、拡張機能の枠からは呼べない（011）。
+/// `ext_output_tail` と `ext_host_log` は画面（出力ビュー・アプリ本体の計測）専用で、拡張機能の枠からは呼べない（011）。
 const EXT_COMMANDS: &[&str] = &[
     "ext_annotations_query",
     "ext_apply_command",
     "ext_asset_get",
     "ext_asset_read",
     "ext_groups_query",
+    "ext_host_log",
     "ext_item_get",
     "ext_labels_list",
     "ext_log",

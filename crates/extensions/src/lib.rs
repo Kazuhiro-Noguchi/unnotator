@@ -1,11 +1,10 @@
-//! unnotator-extensions: 拡張機能の導入・登録簿・権限・開発者モード。
+//! unnotator-extensions: 拡張機能の導入・登録簿・権限。
 //!
 //! 拡張機能の実行（JS の読み込み・有効化）は 009、Python ワーカーは 010 の範囲。
 //! ここは、導入されたものを検証し、名前空間つきの宣言にまとめ、依存の順番を決めるところまで。
 //! 媒体の種別は、拡張機能が宣言した文字列として扱い、解釈しない。
 
 pub mod consent;
-pub mod devmode;
 pub mod error;
 pub mod gate;
 pub mod limits;

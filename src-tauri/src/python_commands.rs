@@ -221,12 +221,38 @@ impl EventSink for TauriSink {
 // ---------------------------------------------------------------------------
 
 /// Python ワーカーの管理（アプリに 1 つ）。
+/// ワーカーのログの 1 行を、その拡張機能の「出力」に流す。標準エラーなどレベルの無いものは「情報」。
+struct OutputTap {
+    app: AppHandle,
+}
+
+impl unnotator_worker::log::LogTap for OutputTap {
+    fn line(
+        &self,
+        ext_id: &str,
+        _source: unnotator_worker::log::LogSource,
+        level: Option<unnotator_worker::message::LogLevel>,
+        at_ms: u64,
+        text: &str,
+    ) {
+        use unnotator_worker::message::LogLevel;
+        let level = match level {
+            Some(LogLevel::Debug) => "debug",
+            Some(LogLevel::Warn) => "warn",
+            Some(LogLevel::Error) => "error",
+            Some(LogLevel::Info) | None => "info",
+        };
+        crate::extension_commands::push_python_line(&self.app, ext_id, level, at_ms, text);
+    }
+}
+
 pub struct PythonRuntime {
     manager: WorkerManager,
 }
 
 impl PythonRuntime {
     pub fn new(app: AppHandle, paths: AppPaths) -> Self {
+        let app_for_tap = app.clone();
         let manager = WorkerManager::new(ManagerConfig {
             paths,
             bridge: Arc::new(TauriBridge::new(app.clone())),
@@ -238,6 +264,8 @@ impl PythonRuntime {
             locale: "ja".to_owned(),
             tuning: Tuning::default(),
         });
+        // ワーカーのログ（標準エラー・`$/log`・uv の出力）を、時刻つきで「出力」にも流す。
+        manager.set_log_tap(Arc::new(OutputTap { app: app_for_tap }));
         Self { manager }
     }
 

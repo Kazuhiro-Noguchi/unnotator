@@ -13,9 +13,10 @@ use unnotator_core::command::Command;
 use unnotator_core::event::ChangeSet;
 use unnotator_extensions::ExtensionError;
 use unnotator_extensions::consent::{ConsentStore, PermissionVerdict};
-use unnotator_extensions::devmode::{DevWatcher, load_active_folders};
 use unnotator_extensions::gate::{self, GateError};
-use unnotator_extensions::output::{Coalescer, Gate, MAX_LINE_CHARS, OutputBuffer, now_ms};
+use unnotator_extensions::output::{
+    Coalescer, Gate, MAX_LINE_CHARS, OutputBuffer, SOURCE_APP, now_ms,
+};
 use unnotator_extensions::package::{
     InspectContext, InspectError, InspectErrorKind, InstallOutcome, PackageSummary,
     inspect_package, install_package,
@@ -45,7 +46,6 @@ impl From<ExtensionError> for IpcError {
             ExtensionError::AlreadyInstalled { .. } => "already_installed",
             ExtensionError::NotFound(_) => "not_found",
             ExtensionError::Invalid(_) => "invalid",
-            ExtensionError::DevModeOff => "dev_mode_off",
         };
         Self {
             code: code.to_owned(),
@@ -563,6 +563,37 @@ pub fn ext_log_record(
     Ok(rt.output_gate.gate(ext_id, now_ms))
 }
 
+/// アプリ本体が、拡張機能について出す行（計測など）。画面から呼ぶ（拡張機能の枠からは呼べない）。
+/// `tracing` にも同じレベルで記録する。レベルの絞り込みは呼ぶ側（画面の設定）が行う。
+pub fn host_log_record(
+    rt: &ExtensionRuntime,
+    ext_id: &str,
+    level: &str,
+    message: &str,
+    now_ms: u64,
+) -> Result<Gate, IpcError> {
+    if ext_id.is_empty() || ext_id.chars().count() > 128 {
+        return Err(IpcError {
+            code: "invalid".to_owned(),
+            message: "拡張機能の ID が正しくありません".to_owned(),
+        });
+    }
+    let level = match level {
+        "debug" | "info" | "warn" | "error" => level,
+        _ => "info",
+    };
+    let message: String = message.chars().take(MAX_LINE_CHARS).collect();
+    match level {
+        "debug" => tracing::debug!(extension = %ext_id, source = "app", "{message}"),
+        "warn" => tracing::warn!(extension = %ext_id, source = "app", "{message}"),
+        "error" => tracing::error!(extension = %ext_id, source = "app", "{message}"),
+        _ => tracing::info!(extension = %ext_id, source = "app", "{message}"),
+    }
+    rt.output
+        .push_from(ext_id, now_ms, SOURCE_APP, level, &message);
+    Ok(rt.output_gate.gate(ext_id, now_ms))
+}
+
 /// 出力の末尾（古い順）。`max_lines` が無ければ全部。
 pub fn ext_output_lines(
     rt: &ExtensionRuntime,
@@ -570,13 +601,20 @@ pub fn ext_output_lines(
     max_lines: Option<u32>,
 ) -> Vec<OutputLineDto> {
     let max = max_lines.map_or(usize::MAX, |n| n as usize);
-    rt.output
+    // アプリ本体のログ（`tracing`）は、拡張機能の出力とは別のバッファ（`app_log`）にある。
+    let buffer = if ext_id == crate::app_log::APP_LOG_ID {
+        crate::app_log::buffer()
+    } else {
+        &rt.output
+    };
+    buffer
         .tail(ext_id, max)
         .into_iter()
         .map(|l| OutputLineDto {
             at_ms: l.at_ms as f64,
             level: l.level,
             text: l.text,
+            source: l.source,
         })
         .collect()
 }
@@ -587,6 +625,8 @@ pub struct OutputLineDto {
     pub at_ms: f64,
     pub level: String,
     pub text: String,
+    /// 発生元: `extension`（拡張機能の `host.log`）/ `app`（アプリ本体。拡張機能についての計測は、その拡張機能の `ext_id` で、アプリ自身のログは `@app`）/ `python`（Python ワーカーのログ）
+    pub source: String,
 }
 
 /// 拡張機能の出力が増えた（100 ms にまとめる）。
@@ -622,6 +662,62 @@ pub fn ext_log(
     Ok(())
 }
 
+#[tauri::command(async)]
+#[specta::specta]
+pub fn ext_host_log(
+    app: tauri::AppHandle,
+    rt: tauri::State<'_, ExtensionRuntime>,
+    ext_id: String,
+    level: String,
+    message: String,
+) -> Result<(), IpcError> {
+    match host_log_record(&rt, &ext_id, &level, &message, now_ms())? {
+        Gate::Now => emit_output(&app, ext_id),
+        Gate::Trailing { after_ms } => {
+            let handle = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(after_ms));
+                let rt = handle.state::<ExtensionRuntime>();
+                if rt.output_flush(&ext_id, now_ms()) {
+                    emit_output(&handle, ext_id);
+                }
+            });
+        }
+        Gate::Skip => {}
+    }
+    Ok(())
+}
+
+/// Python ワーカーのログの 1 行を、その拡張機能の出力に積み、画面に知らせる（100 ms にまとめる）。
+pub fn push_python_line(app: &tauri::AppHandle, ext_id: &str, level: &str, at_ms: u64, text: &str) {
+    let Some(rt) = app.try_state::<ExtensionRuntime>() else {
+        return;
+    };
+    let text: String = text.chars().take(MAX_LINE_CHARS).collect();
+    rt.output.push_from(
+        ext_id,
+        at_ms,
+        unnotator_extensions::output::SOURCE_PYTHON,
+        level,
+        &text,
+    );
+    match rt.output_gate.gate(ext_id, at_ms) {
+        Gate::Now => emit_output(app, ext_id.to_owned()),
+        Gate::Trailing { after_ms } => {
+            let handle = app.clone();
+            let ext_id = ext_id.to_owned();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(after_ms));
+                let rt = handle.state::<ExtensionRuntime>();
+                if rt.output_flush(&ext_id, now_ms()) {
+                    emit_output(&handle, ext_id);
+                }
+            });
+        }
+        Gate::Skip => {}
+    }
+}
+
 fn emit_output(app: &tauri::AppHandle, ext_id: String) {
     if let Err(error) = (ExtensionOutputEvent { ext_id }).emit(app) {
         tracing::warn!(%error, "extension-output を送れなかった");
@@ -647,8 +743,6 @@ pub struct ExtensionRuntime {
     /// 拡張機能ごとの出力（メモリのみ）。
     output: OutputBuffer,
     output_gate: Coalescer,
-    /// 開発中のフォルダの組が変わるたびに進む（見張りのスレッドが作り直す）。
-    dev_generation: AtomicU64,
 }
 
 fn lock_err<T>(_: T) -> IpcError {
@@ -673,7 +767,6 @@ impl ExtensionRuntime {
             consent: Mutex::new(consent),
             output: OutputBuffer::new(),
             output_gate: Coalescer::new(),
-            dev_generation: AtomicU64::new(0),
         };
         let _ = runtime.rebuild(serve);
         runtime
@@ -706,23 +799,16 @@ impl ExtensionRuntime {
             .unwrap_or_default()
     }
 
-    pub(crate) fn dev_generation(&self) -> u64 {
-        self.dev_generation.load(Ordering::SeqCst)
-    }
-
-    /// 導入済みと開発中を読み直して、登録簿を作り直し、配信の情報を入れ替える。
+    /// 導入済みを読み直して、登録簿を作り直し、配信の情報を入れ替える。
     pub fn rebuild(&self, serve: &ServeState) -> Result<Arc<Registry>, IpcError> {
         let state = self.state.lock().map_err(lock_err)?.clone();
         let scanned = scan_installed(&self.paths);
-        let (dev, dev_problems) = load_active_folders(&state);
-        let mut all = scanned.found;
-        all.extend(dev);
         let mut registry = Registry::build(RegistryInput {
-            installed: &all,
+            installed: &scanned.found,
             state: &state,
             app_api_version: API_VERSION,
         });
-        registry.add_problems(scanned.problems.into_iter().chain(dev_problems));
+        registry.add_problems(scanned.problems);
         let registry = Arc::new(registry);
         serve.update(&registry, &state);
         *self.registry.write().map_err(lock_err)? = Arc::clone(&registry);
@@ -785,16 +871,6 @@ impl ExtensionRuntime {
         *guard = next;
         Ok(value)
     }
-
-    fn dev_folders(&self) -> Vec<(String, PathBuf)> {
-        let registry = self.registry();
-        registry
-            .extensions()
-            .iter()
-            .filter(|e| e.origin == Origin::Dev)
-            .map(|e| (e.id.clone(), e.dir.clone()))
-            .collect()
-    }
 }
 
 // ---- DTO ----
@@ -830,7 +906,7 @@ impl From<&Problem> for ProblemDto {
 pub struct ExtensionEntryDto {
     pub id: String,
     pub version: String,
-    /// `installed` / `dev`
+    /// `installed`
     pub origin: String,
     /// `enabled` / `disabled` / `invalid`
     pub status: String,
@@ -847,6 +923,11 @@ pub struct ExtensionEntryDto {
     /// アイコン（マニフェストの `icon`。拡張機能のフォルダの中の相対パス。無ければ `None`）。
     /// 画面は `<img>` として読む（スクリプトは動かない）。読めなければ、画面が代わりの絵を出す。
     pub icon: Option<String>,
+    /// 詳細の説明（Markdown）。拡張機能のフォルダの `README.<言語>.md`、無ければ `README.md`（64KB まで）。
+    /// 契約（マニフェスト）は変えず、パッケージの中のファイルとして置く。画面が、安全な形に描く。
+    pub readme: Option<String>,
+    /// 更新履歴（Markdown）。`CHANGELOG.<言語>.md`、無ければ `CHANGELOG.md`。読み方は `readme` と同じ。
+    pub changelog: Option<String>,
     /// 宣言した権限と、その強さ（一覧の 1 回の呼び出しで足りるようにする）。
     pub declared_permissions: Vec<PermissionInfoDto>,
 }
@@ -886,7 +967,6 @@ fn entry_dto(registry: &Registry, e: &ExtensionEntry, language: &str) -> Extensi
         version: e.version.clone(),
         origin: match e.origin {
             Origin::Installed => "installed",
-            Origin::Dev => "dev",
         }
         .to_owned(),
         status: status.to_owned(),
@@ -912,6 +992,8 @@ fn entry_dto(registry: &Registry, e: &ExtensionEntry, language: &str) -> Extensi
             .get("icon")
             .and_then(serde_json::Value::as_str)
             .map(str::to_owned),
+        readme: read_doc(&e.dir, "README", language),
+        changelog: read_doc(&e.dir, "CHANGELOG", language),
         declared_permissions: e
             .manifest
             .permissions
@@ -919,6 +1001,26 @@ fn entry_dto(registry: &Registry, e: &ExtensionEntry, language: &str) -> Extensi
             .map(|p| permission_info(p))
             .collect(),
     }
+}
+
+const README_MAX_BYTES: u64 = 64 * 1024;
+
+/// 拡張機能のフォルダの Markdown（`<名前>.<言語>.md`、無ければ `<名前>.md`）を読む。大きすぎる・文字として読めない・シンボリックリンクのものは、無いものとして扱う。
+fn read_doc(dir: &std::path::Path, base: &str, language: &str) -> Option<String> {
+    let lang = language
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-')
+        .then(|| format!("{base}.{language}.md"));
+    lang.into_iter()
+        .chain(std::iter::once(format!("{base}.md")))
+        .find_map(|name| {
+            let path = dir.join(name);
+            let meta = std::fs::symlink_metadata(&path).ok()?;
+            if !meta.is_file() || meta.len() > README_MAX_BYTES {
+                return None;
+            }
+            std::fs::read_to_string(&path).ok()
+        })
 }
 
 fn manifest_text(
@@ -962,12 +1064,6 @@ pub struct PermissionVerdictDto {
     /// `allowed` / `needs_consent` / `denied`
     pub verdict: String,
     pub warning: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-pub struct DevModeDto {
-    pub enabled: bool,
-    pub folders: Vec<String>,
 }
 
 /// 権限の強さ（`PermissionRisk`。見た目の区別は、この値だけで決める）。
@@ -1064,17 +1160,12 @@ pub struct InstallOutcomeDto {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 pub struct ExtensionsChanged {
-    /// `install` / `remove` / `state` / `dev` / `startup`
+    /// `install` / `remove` / `state` / `startup`
     pub reason: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 pub struct PermissionsChanged {
-    pub id: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
-pub struct DevExtensionChanged {
     pub id: String,
 }
 
@@ -1285,7 +1376,15 @@ pub fn remove(
             .unwrap_or_default(),
     };
     remove_extension(rt.paths(), id, version)?;
-    if version.is_none() {
+    // 最後の版が消えたとき（全部削除でも、最後の 1 つを版指定で消しても）、同意の記録も消す。
+    // 残さないと、同じ拡張機能を導入し直したとき、前の同意が（利用者が拒否しても）流用される。
+    // 別の版が残るあいだは、残す（古い版だけを消す更新の後始末）。
+    let last_gone = version.is_none()
+        || !scan_installed(rt.paths())
+            .found
+            .iter()
+            .any(|e| e.manifest.id == id);
+    if last_gone {
         rt.consent.lock().map_err(lock_err)?.forget(id)?;
         rt.output.clear(id);
         rt.output_gate.forget(id);
@@ -1460,66 +1559,6 @@ pub fn check_permission(
             warning: false,
         },
     })
-}
-
-pub fn dev_mode(rt: &ExtensionRuntime) -> Result<DevModeDto, IpcError> {
-    let state = rt.state.lock().map_err(lock_err)?;
-    Ok(DevModeDto {
-        enabled: state.dev_mode(),
-        folders: state
-            .dev_folders()
-            .iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect(),
-    })
-}
-
-pub fn set_dev_mode(
-    rt: &ExtensionRuntime,
-    serve: &ServeState,
-    project: &ProjectState,
-    enabled: bool,
-) -> Result<(), IpcError> {
-    rt.with_state(|s| {
-        s.set_dev_mode(enabled);
-        Ok(())
-    })?;
-    rt.dev_generation.fetch_add(1, Ordering::SeqCst);
-    refresh(rt, serve, project)?;
-    Ok(())
-}
-
-pub fn add_dev_folder(
-    rt: &ExtensionRuntime,
-    serve: &ServeState,
-    project: &ProjectState,
-    path: &str,
-) -> Result<(), IpcError> {
-    if !rt.state.lock().map_err(lock_err)?.dev_mode() {
-        return Err(ExtensionError::DevModeOff.into());
-    }
-    rt.with_state(|s| {
-        s.add_dev_folder(PathBuf::from(path));
-        Ok(())
-    })?;
-    rt.dev_generation.fetch_add(1, Ordering::SeqCst);
-    refresh(rt, serve, project)?;
-    Ok(())
-}
-
-pub fn remove_dev_folder(
-    rt: &ExtensionRuntime,
-    serve: &ServeState,
-    project: &ProjectState,
-    path: &str,
-) -> Result<(), IpcError> {
-    rt.with_state(|s| {
-        s.remove_dev_folder(std::path::Path::new(path));
-        Ok(())
-    })?;
-    rt.dev_generation.fetch_add(1, Ordering::SeqCst);
-    refresh(rt, serve, project)?;
-    Ok(())
 }
 
 pub fn override_media_type(
@@ -1723,39 +1762,6 @@ pub fn extension_check_permission(
 
 #[tauri::command(async)]
 #[specta::specta]
-pub fn devmode_get(rt: tauri::State<'_, ExtensionRuntime>) -> Result<DevModeDto, IpcError> {
-    dev_mode(&rt)
-}
-
-#[tauri::command(async)]
-#[specta::specta]
-pub fn devmode_set(app: tauri::AppHandle, enabled: bool) -> Result<(), IpcError> {
-    let (rt, serve, project) = ctx!(app);
-    set_dev_mode(&rt, &serve, &project, enabled)?;
-    changed(&app, "dev");
-    Ok(())
-}
-
-#[tauri::command(async)]
-#[specta::specta]
-pub fn devmode_add_folder(app: tauri::AppHandle, path: String) -> Result<(), IpcError> {
-    let (rt, serve, project) = ctx!(app);
-    add_dev_folder(&rt, &serve, &project, &path)?;
-    changed(&app, "dev");
-    Ok(())
-}
-
-#[tauri::command(async)]
-#[specta::specta]
-pub fn devmode_remove_folder(app: tauri::AppHandle, path: String) -> Result<(), IpcError> {
-    let (rt, serve, project) = ctx!(app);
-    remove_dev_folder(&rt, &serve, &project, &path)?;
-    changed(&app, "dev");
-    Ok(())
-}
-
-#[tauri::command(async)]
-#[specta::specta]
 pub fn media_rules_override(
     app: tauri::AppHandle,
     extension: String,
@@ -1771,36 +1777,6 @@ pub fn media_rules_override(
 #[specta::specta]
 pub fn blob_dir(serve: tauri::State<'_, ServeState>) -> String {
     serve.blobs.dir().to_string_lossy().into_owned()
-}
-
-/// 開発中の `dist/` を見張る背景のスレッド。開発中のフォルダの組が変わったら、見張りを作り直す。
-pub fn start_dev_watch(app: &tauri::AppHandle) {
-    let app = app.clone();
-    std::thread::spawn(move || {
-        let mut generation = u64::MAX;
-        let mut watcher: Option<DevWatcher> = None;
-        loop {
-            std::thread::sleep(std::time::Duration::from_millis(200));
-            let rt = app.state::<ExtensionRuntime>();
-            if rt.dev_generation() != generation {
-                generation = rt.dev_generation();
-                let folders = rt.dev_folders();
-                watcher = (!folders.is_empty()).then(|| {
-                    DevWatcher::new(&folders).unwrap_or_else(|_| DevWatcher::polling(&folders))
-                });
-            }
-            let Some(watcher) = watcher.as_mut() else {
-                continue;
-            };
-            for id in watcher.poll() {
-                let (rt, serve, project) = ctx!(app);
-                if let Err(error) = refresh(&rt, &serve, &project) {
-                    tracing::warn!(code = %error.code, "開発中の拡張機能を読み直せなかった");
-                }
-                let _ = DevExtensionChanged { id }.emit(&app);
-            }
-        }
-    });
 }
 
 #[cfg(test)]
@@ -1885,6 +1861,8 @@ mod tests {
         });
         std::fs::write(dir.join("unnotator-plugin.json"), manifest.to_string()).expect("書ける");
         std::fs::write(dir.join("dist/index.js"), "export {}").expect("書ける");
+        std::fs::write(dir.join("README.md"), "# 説明\n\n本文").expect("書ける");
+        std::fs::write(dir.join("CHANGELOG.md"), "## 1.0.0\n- 初版").expect("書ける");
         temp.install_text_extension("1.0.0", &[]);
         let (rt, serve, project) = parts(&temp);
         refresh(&rt, &serve, &project).expect("更新できる");
@@ -1896,6 +1874,8 @@ mod tests {
         assert_eq!(rich.publisher.as_deref(), Some("Example Inc."));
         assert_eq!(rich.description.as_deref(), Some("説明です"));
         assert_eq!(rich.icon.as_deref(), Some("assets/icon.svg"));
+        assert_eq!(rich.readme.as_deref(), Some("# 説明\n\n本文"));
+        assert_eq!(rich.changelog.as_deref(), Some("## 1.0.0\n- 初版"));
         let got: Vec<(&str, &str)> = rich
             .declared_permissions
             .iter()
@@ -2114,33 +2094,9 @@ mod tests {
     }
 
     #[test]
-    fn dev_mode_gates_dev_folders_and_install_reports_bad_packages() {
+    fn install_reports_bad_packages() {
         let temp = Temp::new();
         let (rt, serve, project) = parts(&temp);
-        let dev = temp.0.join("dev-ext");
-        std::fs::create_dir_all(dev.join("dist")).expect("作れる");
-        std::fs::write(
-            dev.join("unnotator-plugin.json"),
-            r#"{"id":"com.example.dev","version":"0.1.0","engines":{"unnotator":"^0.0.1"},"main":"dist/index.js"}"#,
-        )
-        .expect("書ける");
-        assert_eq!(
-            add_dev_folder(&rt, &serve, &project, &dev.to_string_lossy())
-                .unwrap_err()
-                .code,
-            "dev_mode_off"
-        );
-        set_dev_mode(&rt, &serve, &project, true).expect("オンにできる");
-        add_dev_folder(&rt, &serve, &project, &dev.to_string_lossy()).expect("足せる");
-        let entries = list(&rt, "en");
-        assert_eq!(
-            (entries[0].id.as_str(), entries[0].origin.as_str()),
-            ("com.example.dev", "dev")
-        );
-        assert_eq!(dev_mode(&rt).expect("取れる").folders.len(), 1);
-        set_dev_mode(&rt, &serve, &project, false).expect("オフにできる");
-        assert!(list(&rt, "en").is_empty());
-        assert!(dev.is_dir(), "フォルダは残る");
         assert_eq!(
             install(&rt, &serve, &project, "/nowhere.unnoplugin", "x", false)
                 .unwrap_err()
@@ -2631,8 +2587,9 @@ mod tests {
                 .is_empty(),
             "同意の記録も消えた"
         );
-        // 版を指定した削除は、同意の記録を残す
+        // 別の版が残るあいだ、版を指定した削除は、同意の記録を残す
         temp.install_text_extension("1.0.0", &["project.read"]);
+        temp.install_text_extension("2.0.0", &["project.read"]);
         refresh(&rt, &serve, &project).expect("更新できる");
         consent(&rt, &serve, TEXT_ID, &["project.read".to_owned()]).expect("同意できる");
         remove(
@@ -2649,10 +2606,30 @@ mod tests {
             !rt.consent
                 .lock()
                 .expect("ロック")
-                .effective_for(TEXT_ID, "1.0.0", &declared)
+                .effective_for(TEXT_ID, "2.0.0", &declared)
                 .is_empty(),
-            "版を指定した削除は同意を残す"
+            "別の版が残るときは、同意を残す"
         );
+        // 最後の 1 つを版指定で消したときは、同意の記録も消える（導入し直しに流用されない）
+        remove(
+            &rt,
+            &serve,
+            &project,
+            TEXT_ID,
+            Some("2.0.0"),
+            false,
+            &|_| {},
+        )
+        .expect("消せる");
+        assert!(
+            rt.consent
+                .lock()
+                .expect("ロック")
+                .effective_for(TEXT_ID, "2.0.0", &declared)
+                .is_empty(),
+            "最後の版を消したら、同意の記録も消える"
+        );
+        assert!(list(&rt, "en").is_empty());
     }
 
     // --- 拡張機能向けの IPC（T014。権限の門と `source` の固定） ---
@@ -3185,6 +3162,32 @@ mod tests {
         assert_eq!(lines[1].text.chars().count(), 2000);
         assert!(ext_output_lines(&rt, "com.example.other", None).is_empty());
         assert_eq!(ext_output_lines(&rt, TEXT_ID, Some(1)).len(), 1);
+    }
+
+    #[test]
+    fn app_lines_about_an_extension_carry_the_app_source_and_sit_with_its_own_lines() {
+        let temp = Temp::new();
+        temp.install_text_extension("1.0.0", &[]);
+        let (rt, _serve, _project) = parts(&temp);
+        ext_log_record(&rt, TEXT_ID, "info", "mine", 1000).expect("積める");
+        host_log_record(&rt, TEXT_ID, "debug", "activated in 12 ms", 1001).expect("積める");
+        host_log_record(&rt, TEXT_ID, "nonsense", "x", 1002).expect("積める");
+        let lines = ext_output_lines(&rt, TEXT_ID, None);
+        let got: Vec<(&str, &str, &str)> = lines
+            .iter()
+            .map(|l| (l.source.as_str(), l.level.as_str(), l.text.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("extension", "info", "mine"),
+                ("app", "debug", "activated in 12 ms"),
+                ("app", "info", "x"),
+            ]
+        );
+        // 拡張機能の枠からは呼べない経路なので、ID の形だけを検査する（空・長すぎる ID は拒む）
+        assert!(host_log_record(&rt, "", "info", "x", 1).is_err());
+        assert!(host_log_record(&rt, &"a".repeat(200), "info", "x", 1).is_err());
     }
 
     #[test]

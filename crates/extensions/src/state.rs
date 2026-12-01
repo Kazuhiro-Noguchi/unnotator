@@ -1,10 +1,10 @@
-//! `extensions-state.json`: 無効・固定した版・拡張子の上書き・開発者モード（data-model.md）。
+//! `extensions-state.json`: 無効・固定した版・拡張子の上書き（data-model.md）。
 //!
 //! 利用者が手で書く `settings.json` とは別に、機械が書く運用の状態として持つ。
 //! 知らないキーは保つ。書き込みは一時ファイル → 名前の置き換え。壊れていれば退避して既定値で始める。
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::{Map, Value, json};
 use unnotator_core::extensions_list::compare_versions;
@@ -20,6 +20,7 @@ const KNOWN_KEYS: &[&str] = &[
     "disabled",
     "pins",
     "mediaOverrides",
+    // 開発者モードは廃止した。古いキーは、次の保存で落とす（知らないキーとして残さない）。
     "devMode",
     "devFolders",
     "trustedFolders",
@@ -41,8 +42,6 @@ pub struct ExtensionsState {
     disabled: BTreeSet<String>,
     pins: BTreeMap<String, String>,
     media_overrides: BTreeMap<String, String>,
-    dev_mode: bool,
-    dev_folders: Vec<PathBuf>,
     /// 信頼したフォルダ（保存された文字列のまま。古い順）。
     trusted_folders: Vec<String>,
     /// 導入を承認したことのある発行元（古い順）。
@@ -91,11 +90,6 @@ impl ExtensionsState {
             disabled: strings(map.get("disabled")).into_iter().collect(),
             pins: string_map(map.get("pins")),
             media_overrides: string_map(map.get("mediaOverrides")),
-            dev_mode: map.get("devMode").and_then(Value::as_bool).unwrap_or(false),
-            dev_folders: strings(map.get("devFolders"))
-                .into_iter()
-                .map(PathBuf::from)
-                .collect(),
             trusted_folders: sanitize_folders(&strings(map.get("trustedFolders"))),
             known_publishers: sanitize_publishers(&strings(map.get("knownPublishers"))),
             dismissed: sanitize_dismissed(map.get("dismissedRecommendations")),
@@ -116,16 +110,6 @@ impl ExtensionsState {
         map.insert("disabled".to_owned(), json!(self.disabled));
         map.insert("pins".to_owned(), json!(self.pins));
         map.insert("mediaOverrides".to_owned(), json!(self.media_overrides));
-        map.insert("devMode".to_owned(), json!(self.dev_mode));
-        map.insert(
-            "devFolders".to_owned(),
-            json!(
-                self.dev_folders
-                    .iter()
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .collect::<Vec<_>>()
-            ),
-        );
         map.insert("trustedFolders".to_owned(), json!(self.trusted_folders));
         map.insert("knownPublishers".to_owned(), json!(self.known_publishers));
         map.insert("dismissedRecommendations".to_owned(), json!(self.dismissed));
@@ -162,25 +146,6 @@ impl ExtensionsState {
         &self.media_overrides
     }
 
-    pub fn dev_mode(&self) -> bool {
-        self.dev_mode
-    }
-
-    /// 記録している開発中のフォルダ（開発者モードがオフでも返す）。
-    pub fn dev_folders(&self) -> Vec<PathBuf> {
-        self.dev_folders.clone()
-    }
-
-    /// 読み込み対象のフォルダ。開発者モードがオフなら空。
-    pub fn active_dev_folders(&self) -> Vec<PathBuf> {
-        if self.dev_mode {
-            self.dev_folders.clone()
-        } else {
-            Vec::new()
-        }
-    }
-
-    /// 信頼したフォルダ（保存された文字列。古い順）。
     pub fn trusted_folders(&self) -> &[String] {
         &self.trusted_folders
     }
@@ -246,20 +211,6 @@ impl ExtensionsState {
             }
         }
         Ok(())
-    }
-
-    pub fn set_dev_mode(&mut self, on: bool) {
-        self.dev_mode = on;
-    }
-
-    pub fn add_dev_folder(&mut self, folder: PathBuf) {
-        if !self.dev_folders.contains(&folder) {
-            self.dev_folders.push(folder);
-        }
-    }
-
-    pub fn remove_dev_folder(&mut self, folder: &Path) {
-        self.dev_folders.retain(|f| f != folder);
     }
 
     /// フォルダを信頼する。絶対パスでなければ拒む。上限を超えたら古いものから落とす。

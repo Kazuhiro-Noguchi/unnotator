@@ -3,7 +3,6 @@
 // まだ無い IPC は、型だけ宣言し、本物の実装では `not yet available` で拒否する。後続のタスクが結ぶ。
 
 import type {
-  DevModeDto,
   ExtensionCheck,
   ExtensionDetailDto,
   ExtensionEntryDto,
@@ -68,7 +67,13 @@ export function parseInstallFailure(message: string): InstallFailureDetail {
 export type TrustStatus = TrustStatusDto;
 
 /** 拡張機能の出力の 1 行。 */
-export type OutputLine = { at_ms: number; level: string; text: string };
+/** `source`: `extension`（拡張機能の `host.log`）/ `host`（アプリ本体が出した行。計測など）。 */
+export type OutputLine = {
+  at_ms: number;
+  level: string;
+  text: string;
+  source?: string;
+};
 
 /** 解除関数。 */
 export type Unlisten = () => void;
@@ -109,11 +114,6 @@ export type ExtensionsPort = {
   trustStatus(folder: string): Promise<TrustStatus>;
   trustSet(folder: string, trusted: boolean): Promise<void>;
   trustList(): Promise<string[]>;
-  // 開発者モード
-  devModeGet(): Promise<DevModeDto>;
-  devModeSet(enabled: boolean): Promise<void>;
-  devModeAddFolder(path: string): Promise<void>;
-  devModeRemoveFolder(path: string): Promise<void>;
   // 出力・ジョブ・Python
   outputTail(extId: string, maxLines: number | null): Promise<OutputLine[]>;
   pythonState(): Promise<WorkerStatusDto[]>;
@@ -177,16 +177,6 @@ export function createPort(): ExtensionsPort {
       await commands.trustSet(folder, trusted);
     },
     trustList: () => commands.trustList(),
-    devModeGet: () => commands.devmodeGet(),
-    devModeSet: async (enabled) => {
-      await commands.devmodeSet(enabled);
-    },
-    devModeAddFolder: async (path) => {
-      await commands.devmodeAddFolder(path);
-    },
-    devModeRemoveFolder: async (path) => {
-      await commands.devmodeRemoveFolder(path);
-    },
     outputTail: async (extId, maxLines) =>
       (await commands.extOutputTail(extId, maxLines)).map((l) => ({
         ...l,
@@ -249,9 +239,6 @@ const NO_PROBLEM_DEFAULTS = {
   trustStatus: async () => ({ trusted: false, installed_count: 0 }),
   trustSet: async () => {},
   trustList: async () => [],
-  devModeSet: async () => {},
-  devModeAddFolder: async () => {},
-  devModeRemoveFolder: async () => {},
   outputTail: async () => [],
   pythonState: async () => [],
   pythonRetry: async () => {},
@@ -311,10 +298,6 @@ export function createFakePort(
     "trustStatus",
     "trustSet",
     "trustList",
-    "devModeGet",
-    "devModeSet",
-    "devModeAddFolder",
-    "devModeRemoveFolder",
     "outputTail",
     "pythonState",
     "pythonRetry",

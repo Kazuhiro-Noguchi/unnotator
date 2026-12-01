@@ -119,11 +119,8 @@ describe("サイドバー「拡張機能」の骨格", () => {
     expect(rows[0]?.textContent).toContain(t("extensions.status.enabled"));
     expect(rows[0]?.textContent).not.toContain("ひみつの説明");
     expect(rows[1]?.textContent).toContain(t("extensions.status.disabled"));
-    // ツールバーにも [導入…] がある
-    expect(
-      s.root.querySelector<HTMLButtonElement>(".extensions-toolbar button")
-        ?.textContent,
-    ).toBe(t("extensions.install"));
+    // 一覧の中には導入のボタンを置かない（見出しの右端のアイコンに移した）
+    expect(s.root.querySelector(".extensions-toolbar")).toBeNull();
     reg.dispose();
   });
 

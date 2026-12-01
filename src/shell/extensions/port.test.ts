@@ -154,10 +154,12 @@ describe("createPort の結線（信頼・推奨の案内）", () => {
 describe("createPort の結線（出力）", () => {
   it("outputTail は ext_output_tail を呼び、行を返す", async () => {
     const { commands } = await import("../../ipc");
-    const lines = [{ at_ms: 1, level: "info", text: "x" }];
+    const lines = [{ at_ms: 1, level: "info", text: "x", source: "extension" }];
     const spy = vi.spyOn(commands, "extOutputTail").mockResolvedValue(lines);
     expect(await createPort().outputTail("a.b", 10)).toEqual(lines);
-    spy.mockResolvedValue([{ at_ms: null, level: "info", text: "y" }]);
+    spy.mockResolvedValue([
+      { at_ms: null, level: "info", text: "y", source: "host" },
+    ]);
     expect((await createPort().outputTail("a.b", null))[0]?.at_ms).toBe(0);
     expect(spy).toHaveBeenCalledWith("a.b", 10);
     spy.mockRestore();
@@ -216,31 +218,5 @@ describe("parseInstallFailure", () => {
   it("JSON でなければ全体を説明にする", () => {
     expect(parseInstallFailure("boom")).toEqual({ message: "boom" });
     expect(parseInstallFailure("[1]")).toEqual({ message: "[1]" });
-  });
-});
-
-describe("開発用フォルダ", () => {
-  it("devModeAddFolder・devModeRemoveFolder は IPC に結ぶ", async () => {
-    const { commands } = await import("../../ipc");
-    const add = vi.spyOn(commands, "devmodeAddFolder").mockResolvedValue(null);
-    const rm = vi
-      .spyOn(commands, "devmodeRemoveFolder")
-      .mockResolvedValue(null);
-    await createPort().devModeAddFolder("/dev/x");
-    await createPort().devModeRemoveFolder("/dev/x");
-    expect(add).toHaveBeenCalledWith("/dev/x");
-    expect(rm).toHaveBeenCalledWith("/dev/x");
-    add.mockRestore();
-    rm.mockRestore();
-  });
-
-  it("偽の port は呼び出しを記録する", async () => {
-    const fake = createFakePort();
-    await fake.port.devModeAddFolder("/a");
-    await fake.port.devModeRemoveFolder("/a");
-    expect(fake.calls.map((c) => c.name)).toEqual([
-      "devModeAddFolder",
-      "devModeRemoveFolder",
-    ]);
   });
 });

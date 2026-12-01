@@ -11,7 +11,7 @@ import {
   onCleanup,
   Show,
 } from "solid-js";
-import { format, type MessageKey } from "../../i18n";
+import type { MessageKey } from "../../i18n";
 import { useT } from "../solid";
 import type { NotifyLevel } from "../types";
 import { DeleteDialog, usesPython } from "./DeleteDialog";

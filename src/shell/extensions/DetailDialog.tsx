@@ -1,14 +1,17 @@
 // 拡張機能の詳細のダイアログ（導入のダイアログと同じ見た目）。名前・版・説明・発行元・権限・有効 / 無効・アンインストール。
 // 文字は、ストアが `sanitizeText` を通した行の値だけを、文字として出す。権限の許可 / 取り消しは `PermissionsPanel` で、その場でできる。
-import { Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import { format } from "../../i18n";
 import { Icon } from "../Icon";
 import { Dialog } from "../overlays/Dialog";
 import { useT } from "../solid";
 import { ExtensionIcon } from "./ExtensionIcon";
+import { Markdown } from "./markdown";
 import { PermissionsPanel } from "./PermissionsPanel";
 import type { ExtensionsPort } from "./port";
 import type { ExtensionRow } from "./store";
+
+type DetailTab = "detail" | "changelog" | "permissions" | "properties";
 
 export function DetailDialog(props: {
   row: ExtensionRow;
@@ -19,10 +22,17 @@ export function DetailDialog(props: {
   busy?: boolean | undefined;
   /** 有効にできない理由があるとき（依存の不足・版の不一致・問題）は、false。 */
   canToggle?: boolean | undefined;
-  /** 導入したもの（`origin` が `installed`）だけ、右上に [削除] を出す。 */
+  /** 右上の [アンインストール]。 */
   onDelete?: ((row: ExtensionRow) => void) | undefined;
 }) {
   const t = useT();
+  const [tab, setTab] = createSignal<DetailTab>("detail");
+  const tabs: { id: DetailTab; label: () => string }[] = [
+    { id: "detail", label: () => t("extensions.detail.tab.detail") },
+    { id: "changelog", label: () => t("extensions.detail.tab.changelog") },
+    { id: "permissions", label: () => t("extensions.detail.tab.permissions") },
+    { id: "properties", label: () => t("extensions.detail.tab.properties") },
+  ];
   return (
     <Dialog title={t("extensions.detail.title")} onClose={props.onClose}>
       <div class="extension-detail" data-screen="detail">
@@ -66,7 +76,7 @@ export function DetailDialog(props: {
                 </span>
               </label>
             </Show>
-            <Show when={props.onDelete && props.row.origin === "installed"}>
+            <Show when={props.onDelete}>
               <button
                 type="button"
                 class="button uninstall extension-delete"
@@ -77,15 +87,70 @@ export function DetailDialog(props: {
               </button>
             </Show>
           </div>
+          <Show when={props.row.description}>
+            <p class="extension-detail-summary">{props.row.description}</p>
+          </Show>
         </div>
-        <dl class="install-facts">
-          <dt>ID</dt>
-          <dd>{props.row.id}</dd>
-        </dl>
-        <Show when={props.row.description}>
-          <p class="install-description">{props.row.description}</p>
-        </Show>
-        <PermissionsPanel port={props.port} extId={props.row.id} />
+        <div class="tab-strip extension-detail-tabs" role="tablist">
+          <For each={tabs}>
+            {(item) => (
+              <button
+                type="button"
+                role="tab"
+                data-tab={item.id}
+                aria-selected={tab() === item.id}
+                onClick={() => setTab(item.id)}
+              >
+                {item.label()}
+              </button>
+            )}
+          </For>
+        </div>
+        <div class="extension-detail-body" role="tabpanel" data-tab={tab()}>
+          <Show when={tab() === "detail"}>
+            <Show
+              when={props.row.readme}
+              fallback={
+                <p class="panel-empty">
+                  {t("extensions.detail.noDescription")}
+                </p>
+              }
+            >
+              {(source) => <Markdown source={source()} />}
+            </Show>
+          </Show>
+          <Show when={tab() === "changelog"}>
+            <Show
+              when={props.row.changelog}
+              fallback={
+                <p class="panel-empty">{t("extensions.detail.noChangelog")}</p>
+              }
+            >
+              {(source) => <Markdown source={source()} />}
+            </Show>
+          </Show>
+          <Show when={tab() === "permissions"}>
+            <PermissionsPanel port={props.port} extId={props.row.id} />
+          </Show>
+          <Show when={tab() === "properties"}>
+            <dl class="install-facts">
+              <dt>ID</dt>
+              <dd>{props.row.id}</dd>
+              <dt>{t("extensions.install.version")}</dt>
+              <dd>{props.row.version}</dd>
+              <dt>{t("extensions.install.publisher")}</dt>
+              <dd>
+                {props.row.publisher ?? t("extensions.list.publisherNone")}
+              </dd>
+              <dt>{t("extensions.detail.prop.status")}</dt>
+              <dd>
+                {props.row.status === "enabled"
+                  ? t("extensions.status.enabled")
+                  : t("extensions.status.disabled")}
+              </dd>
+            </dl>
+          </Show>
+        </div>
       </div>
     </Dialog>
   );

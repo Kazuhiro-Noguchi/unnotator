@@ -3,11 +3,7 @@
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import type { PermissionStateDto } from "../../ipc";
 import { useT } from "../solid";
-import {
-  describePermission,
-  PermissionRow,
-  PermissionToggle,
-} from "./PermissionRow";
+import { describePermission, PermissionRow } from "./PermissionRow";
 import type { ExtensionsPort } from "./port";
 import { riskOf } from "./store";
 
@@ -20,7 +16,6 @@ export function PermissionsPanel(props: {
   const t = useT();
   const [data, setData] = createSignal<PermissionStateDto | null>(null);
   const [failed, setFailed] = createSignal(false);
-  const [busy, setBusy] = createSignal(false);
 
   async function load(): Promise<void> {
     const id = props.extId;
@@ -61,24 +56,8 @@ export function PermissionsPanel(props: {
       );
   };
 
-  async function change(
-    action: "consent" | "revoke",
-    permission: string,
-  ): Promise<void> {
-    setBusy(true);
-    try {
-      await props.port[action](props.extId, [permission]);
-    } catch {
-      setFailed(true);
-    } finally {
-      await load();
-      setBusy(false);
-    }
-  }
-
   return (
     <section class="permissions-panel">
-      <h4 class="install-section">{t("extensions.permissions.title")}</h4>
       <Show when={failed()}>
         <p class="extensions-error" role="alert">
           {t("extensions.permissions.loadError")}
@@ -94,16 +73,7 @@ export function PermissionsPanel(props: {
               permission={item.permission}
               risk={item.risk}
               state={item.granted ? "granted" : "pending"}
-            >
-              <PermissionToggle
-                checked={item.granted}
-                label={describePermission(item.permission)}
-                disabled={busy()}
-                onChange={(checked) =>
-                  void change(checked ? "consent" : "revoke", item.permission)
-                }
-              />
-            </PermissionRow>
+            />
           )}
         </For>
       </ul>

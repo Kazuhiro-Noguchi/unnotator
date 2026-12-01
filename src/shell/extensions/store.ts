@@ -37,6 +37,10 @@ export type ExtensionRow = {
   description: string | null;
   /** アイコンの相対パス（拡張機能のフォルダの中。安全な形だけ。無ければ null）。 */
   icon: string | null;
+  /** 詳細の説明（Markdown）。画面が `markdown.tsx` で安全な形に描く。無ければ null。 */
+  readme: string | null;
+  /** 更新履歴（Markdown）。無ければ null。 */
+  changelog: string | null;
   status: ExtensionStatus;
   /** `user_disabled` / `dependency_disabled`（無効のとき）。 */
   disabledReason: string | null;
@@ -91,6 +95,8 @@ export function toRow(entry: ExtensionEntryDto): ExtensionRow {
     publisher: orNull(entry.publisher, PUBLISHER_MAX),
     description: orNull(entry.description, DESCRIPTION_MAX),
     icon: safeIconPath(entry.icon),
+    readme: entry.readme ?? null,
+    changelog: entry.changelog ?? null,
     status: statusOf(entry),
     disabledReason: entry.disabled_reason ?? null,
     origin: entry.origin,

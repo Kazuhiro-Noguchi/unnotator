@@ -106,51 +106,44 @@ describe("InstallFlow の状態遷移", () => {
   it("reviewing でキャンセルしたら、何も導入しない", async () => {
     const s = setup();
     await toReviewing(s);
-    s.flow.decide("project.read", "allow");
     s.flow.cancel();
     expect(s.flow.state().phase).toBe("idle");
     expect(s.names()).toEqual(["inspect"]);
   });
 
-  it("すべての権限を選ぶまで導入できない", async () => {
+  it("権限は選ばなくても導入できる（発行元の確認が要らないとき）", async () => {
     const s = setup();
     await toReviewing(s);
-    expect(s.flow.canInstall()).toBe(false);
-    s.flow.decide("project.read", "allow");
-    expect(s.flow.canInstall()).toBe(false);
-    await s.flow.confirm();
-    expect(s.names()).toEqual(["inspect"]);
-    expect(s.flow.state().phase).toBe("reviewing");
-    s.flow.decide("python.spawn", "deny");
     expect(s.flow.canInstall()).toBe(true);
   });
 
-  it("許可した権限だけ consent を呼び、拒否した権限は呼ばない。confirmed_publisher は偽", async () => {
+  it("導入すると、宣言された権限をすべて consent する（強い権限が先頭）。confirmed_publisher は偽", async () => {
     const s = setup();
     await toReviewing(s);
-    s.flow.decide("project.read", "allow");
-    s.flow.decide("python.spawn", "deny");
     await s.flow.confirm();
     expect(s.fake.calls.slice(1)).toEqual([
       {
         name: "install",
         args: ["/tmp/a.unnoplugin", "sha256:abc", false],
       },
-      { name: "consent", args: ["acme.tool", ["project.read"]] },
+      {
+        name: "consent",
+        args: ["acme.tool", ["python.spawn", "project.read"]],
+      },
     ]);
     expect(s.flow.state().phase).toBe("done");
   });
 
-  it("すべて拒否したら consent は呼ばない", async () => {
-    const s = setup();
+  it("権限を宣言しない拡張機能は、consent を呼ばない", async () => {
+    const s = setup({
+      inspect: async () => summary({ permissions: [], new_permissions: [] }),
+    });
     await toReviewing(s);
-    s.flow.decide("project.read", "deny");
-    s.flow.decide("python.spawn", "deny");
     await s.flow.confirm();
     expect(s.names()).toEqual(["inspect", "install"]);
   });
 
-  it("更新のときは、増えた権限だけを聞く", async () => {
+  it("更新のときは、増えた権限だけを許可する", async () => {
     const s = setup({
       inspect: async () =>
         summary({
@@ -164,7 +157,6 @@ describe("InstallFlow の状態遷移", () => {
     expect(state.permissions.map((p) => p.permission)).toEqual([
       "python.spawn",
     ]);
-    s.flow.decide("python.spawn", "allow");
     await s.flow.confirm();
     expect(s.fake.calls.at(-1)).toEqual({
       name: "consent",
@@ -227,8 +219,6 @@ describe("InstallFlow の失敗", () => {
         },
       });
       await toReviewing(s);
-      s.flow.decide("project.read", "allow");
-      s.flow.decide("python.spawn", "allow");
       await s.flow.confirm();
       const state = s.flow.state();
       if (state.phase !== "failed") throw new Error("failed ではない");
@@ -275,8 +265,6 @@ describe("InstallFlow: 同じ版が導入済み", () => {
       }),
     });
     await toReviewing(s);
-    s.flow.decide("project.read", "allow");
-    s.flow.decide("python.spawn", "allow");
     await s.flow.confirm();
     expect(s.flow.state().phase).toBe("idle");
     expect(s.names()).not.toContain("consent");
@@ -297,8 +285,6 @@ describe("InstallFlow: 発行元の確認（R4）", () => {
     const state = s.flow.state();
     if (state.phase !== "reviewing") throw new Error("reviewing ではない");
     expect(state.needsPublisherConfirmation).toBe(false);
-    s.flow.decide("project.read", "allow");
-    s.flow.decide("python.spawn", "deny");
     await s.flow.confirm();
     expect(s.fake.calls.find((c) => c.name === "install")?.args).toEqual([
       "/tmp/a.unnoplugin",
@@ -314,43 +300,34 @@ describe("InstallFlow: 発行元の確認（R4）", () => {
     if (state.phase !== "reviewing") throw new Error("reviewing ではない");
     expect(state.needsPublisherConfirmation).toBe(true);
     expect(state.publisherConfirmed).toBe(false);
-    s.flow.decide("project.read", "allow");
-    s.flow.decide("python.spawn", "deny");
     expect(s.flow.canInstall()).toBe(false);
     await s.flow.confirm();
     expect(s.names()).toEqual(["inspect"]);
   });
 
-  it("発行元を確認しても、権限を選び終えるまで導入できない（代わりにならない）", async () => {
+  it("発行元の確認は、導入の条件。確認するまで導入できず、確認すれば導入できる", async () => {
     const s = setup({ inspect: async () => unknown() });
     await toReviewing(s);
-    s.flow.confirmPublisher(true);
-    expect(s.flow.canInstall()).toBe(false);
-    s.flow.decide("project.read", "allow");
     expect(s.flow.canInstall()).toBe(false);
     await s.flow.confirm();
     expect(s.names()).toEqual(["inspect"]);
-    s.flow.decide("python.spawn", "deny");
+    s.flow.confirmPublisher(true);
     expect(s.flow.canInstall()).toBe(true);
   });
 
   it("確認を外すと、また導入できなくなる", async () => {
     const s = setup({ inspect: async () => unknown() });
     await toReviewing(s);
-    s.flow.decide("project.read", "allow");
-    s.flow.decide("python.spawn", "allow");
     s.flow.confirmPublisher(true);
     expect(s.flow.canInstall()).toBe(true);
     s.flow.confirmPublisher(false);
     expect(s.flow.canInstall()).toBe(false);
   });
 
-  it("確認したあと導入すると、confirmed = true で install を呼ぶ。権限の同意は別に呼ぶ", async () => {
+  it("確認したあと導入すると、confirmed = true で install を呼ぶ。権限の許可（consent）は別に呼ぶ", async () => {
     const s = setup({ inspect: async () => unknown() });
     await toReviewing(s);
     s.flow.confirmPublisher(true);
-    s.flow.decide("project.read", "allow");
-    s.flow.decide("python.spawn", "deny");
     await s.flow.confirm();
     expect(s.fake.calls.find((c) => c.name === "install")?.args).toEqual([
       "/tmp/a.unnoplugin",
@@ -359,7 +336,7 @@ describe("InstallFlow: 発行元の確認（R4）", () => {
     ]);
     expect(s.fake.calls.find((c) => c.name === "consent")?.args).toEqual([
       "acme.tool",
-      ["project.read"],
+      ["python.spawn", "project.read"],
     ]);
   });
 
@@ -406,8 +383,6 @@ describe("InstallFlow: 発行元の確認（R4）", () => {
     });
     await toReviewing(s);
     s.flow.confirmPublisher(true);
-    s.flow.decide("project.read", "allow");
-    s.flow.decide("python.spawn", "allow");
     await s.flow.confirm();
     const state = s.flow.state();
     if (state.phase !== "failed") throw new Error("failed ではない");

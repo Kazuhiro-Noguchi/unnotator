@@ -46,15 +46,6 @@ async function open(
 const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
 const row = (permission: string) =>
   document.querySelector<HTMLElement>(`[data-permission="${permission}"]`);
-function decide(permission: string, decision: "allow" | "deny") {
-  const toggle = row(permission)?.querySelector<HTMLInputElement>(
-    "input.toggle-switch",
-  );
-  if (!toggle) throw new Error(`スイッチが無い: ${permission}`);
-  // 未選択からは、入にして許可。拒否は、入にしてから切にする。
-  toggle.click();
-  if (decision === "deny") toggle.click();
-}
 const confirmButton = () =>
   document.querySelector<HTMLButtonElement>("button.install-confirm");
 const cancelButton = () =>
@@ -84,22 +75,21 @@ describe("InstallDialog: 確認の画面", () => {
     expect(text).not.toMatch(/確認済み|公式|verified|official/i);
   });
 
-  it("権限ごとにトグルスイッチがあり、既定は未選択。切り替えると選んだ状態になる", async () => {
+  it("権限は一覧で見せるだけで、許可 / 拒否のスイッチは無い。アイコンは付く。許可することを文で示す", async () => {
     await open();
+    expect(dialog()?.querySelector("input.toggle-switch")).toBeNull();
+    expect(dialog()?.querySelector('[role="switch"]')).toBeNull();
     for (const p of ["project.read", "python.spawn"]) {
-      const toggle = row(p)?.querySelector<HTMLInputElement>(
-        "input.toggle-switch",
-      );
-      expect(toggle?.getAttribute("role")).toBe("switch");
-      expect(toggle?.checked).toBe(false);
       expect(row(p)?.querySelector(".permission-icon svg")).not.toBeNull();
     }
-    decide("project.read", "allow");
-    await tick();
-    const on = row("project.read")?.querySelector<HTMLInputElement>(
-      "input.toggle-switch",
-    );
-    expect(on?.checked).toBe(true);
+    for (const language of ["ja", "en"] as const) {
+      setLanguage(language);
+      await tick();
+      expect(dialog()?.textContent).toContain(
+        t("extensions.install.permissionsNotice", language),
+      );
+    }
+    expect(t("extensions.install.confirm", "ja")).toBe("インストール");
   });
 
   it("risk が code の権限は、専用の枠で一覧の先頭に出て、2 つの文言を必ず出す（日英とも）", async () => {
@@ -151,22 +141,13 @@ describe("InstallDialog: 確認の画面", () => {
     expect(row("network")?.textContent).toContain(t("host.consent.warning"));
   });
 
-  it("[導入] は、すべての権限を選ぶまで押せない", async () => {
+  it("権限を選ばなくても [インストール] が押せる（発行元の確認が要らないとき）", async () => {
     await open();
-    expect(confirmButton()?.disabled).toBe(true);
-    decide("project.read", "allow");
-    await tick();
-    expect(confirmButton()?.disabled).toBe(true);
-    decide("python.spawn", "deny");
-    await tick();
     expect(confirmButton()?.disabled).toBe(false);
   });
 
-  it("[導入] で導入し、許可した権限だけ consent を呼ぶ", async () => {
+  it("[インストール] で導入し、宣言された権限をすべて consent する", async () => {
     const { fake } = await open();
-    decide("project.read", "allow");
-    decide("python.spawn", "deny");
-    await tick();
     confirmButton()?.click();
     await tick();
     expect(fake.calls.map((c) => c.name)).toEqual([
@@ -174,7 +155,10 @@ describe("InstallDialog: 確認の画面", () => {
       "install",
       "consent",
     ]);
-    expect(fake.calls[2]?.args).toEqual(["acme.tool", ["project.read"]]);
+    expect(fake.calls[2]?.args).toEqual([
+      "acme.tool",
+      ["python.spawn", "project.read"],
+    ]);
   });
 
   it("[キャンセル]・閉じる・Esc は、何も導入しない", async () => {
@@ -190,7 +174,6 @@ describe("InstallDialog: 確認の画面", () => {
         ),
     ]) {
       const { fake } = await open();
-      decide("project.read", "allow");
       close();
       await tick();
       expect(dialog()).toBeNull();
@@ -372,23 +355,17 @@ describe("InstallDialog: 発行元の確認（R4・FR-008）", () => {
     }
   });
 
-  it("未チェックの間 [導入] は押せない。権限を選んでも押せない", async () => {
+  it("未チェックの間 [インストール] は押せない", async () => {
     await open(unknown());
-    decide("project.read", "allow");
-    decide("python.spawn", "allow");
-    await tick();
     expect(confirmButton()?.disabled).toBe(true);
   });
 
-  it("チェックしても、権限の選択が済むまで [導入] は押せない（代わりにならない）。そのことを文で示す", async () => {
+  it("チェックすると押せる。このチェックは権限の許可の代わりにならないことを、文で示す", async () => {
     await open(unknown());
     check(true);
     await tick();
     expect(publisherCheck()?.checked).toBe(true);
-    expect(confirmButton()?.disabled).toBe(true);
-    decide("project.read", "allow");
-    await tick();
-    expect(confirmButton()?.disabled).toBe(true);
+    expect(confirmButton()?.disabled).toBe(false);
     for (const language of ["ja", "en"] as const) {
       setLanguage(language);
       await tick();
@@ -397,15 +374,10 @@ describe("InstallDialog: 発行元の確認（R4・FR-008）", () => {
       );
     }
     expect(t("extensions.install.publisherNotConsent", "ja")).toContain("権限");
-    decide("python.spawn", "deny");
-    await tick();
-    expect(confirmButton()?.disabled).toBe(false);
   });
 
   it("チェックを外すと、また押せなくなる", async () => {
     await open(unknown());
-    decide("project.read", "allow");
-    decide("python.spawn", "allow");
     check(true);
     await tick();
     expect(confirmButton()?.disabled).toBe(false);
@@ -414,11 +386,9 @@ describe("InstallDialog: 発行元の確認（R4・FR-008）", () => {
     expect(confirmButton()?.disabled).toBe(true);
   });
 
-  it("確認と権限の選択のあと [導入] すると、confirmed = true で install を呼ぶ", async () => {
+  it("確認のあと [インストール] すると、confirmed = true で install を呼ぶ", async () => {
     const { fake } = await open(unknown());
     check(true);
-    decide("project.read", "allow");
-    decide("python.spawn", "deny");
     await tick();
     confirmButton()?.click();
     await tick();
@@ -456,8 +426,6 @@ describe("InstallDialog: 発行元の確認（R4・FR-008）", () => {
       },
     });
     check(true);
-    decide("project.read", "allow");
-    decide("python.spawn", "allow");
     await tick();
     confirmButton()?.click();
     await tick();

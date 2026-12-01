@@ -7,7 +7,6 @@ import { type MessageKey, t as translate } from "../../i18n";
 import { Icon } from "../Icon";
 import { sanitizeText } from "../sanitize-text";
 import { useT } from "../solid";
-import type { Decision } from "./install-flow";
 import type { PermissionRisk } from "./port";
 
 const NAME_MAX = 64;
@@ -109,20 +108,5 @@ export function PermissionToggle(props: {
         onChange={(event) => props.onChange(event.currentTarget.checked)}
       />
     </label>
-  );
-}
-
-/** 導入のときの許可 / 拒否。既定は未選択（切り替えて、はじめて選んだことになる）。 */
-export function DecisionButtons(props: {
-  value: Decision | undefined;
-  label: string;
-  onChange: (decision: Decision) => void;
-}) {
-  return (
-    <PermissionToggle
-      checked={props.value === "allow"}
-      label={props.label}
-      onChange={(checked) => props.onChange(checked ? "allow" : "deny")}
-    />
   );
 }

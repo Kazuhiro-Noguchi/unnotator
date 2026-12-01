@@ -446,12 +446,6 @@ describe("一覧: 削除の確認", () => {
       t("extensions.list.removeFailed"),
     );
   });
-
-  it("開発用（origin が dev）の拡張機能には、詳細にも [削除] を出さない", async () => {
-    mount([entry({ origin: "dev" })]);
-    await openDetail("acme.tool");
-    expect(deleteButton()).toBeNull();
-  });
 });
 
 describe("一覧: 検索（名前・ID・発行元。100 ms のデバウンス）", () => {

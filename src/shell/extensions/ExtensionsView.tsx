@@ -14,7 +14,7 @@ import type { ExtensionStore } from "./store";
 
 export interface ExtensionsViewProps {
   store: ExtensionStore;
-  /** [導入…] の処理（後続のタスクが結ぶ）。 */
+  /** [インストール] の処理（後続のタスクが結ぶ）。 */
   onInstall: () => void;
   /** 行の詳細（権限）に使う。無ければ、詳細は出さない。 */
   port?: ExtensionsPort | undefined;
@@ -70,11 +70,6 @@ export function ExtensionsView(props: ExtensionsViewProps) {
           </Show>
         }
       >
-        <div class="extensions-toolbar">
-          <button type="button" class="button" onClick={props.onInstall}>
-            {t("extensions.install")}
-          </button>
-        </div>
         <ExtensionList
           rows={rows}
           port={props.port}

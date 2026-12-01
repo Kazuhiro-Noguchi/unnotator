@@ -1,6 +1,7 @@
 // 利用者の設定 `ui.*` の読み書き（specs/006-shell-layout/contracts/settings-keys.md）。
 // 画面は user 層だけを読み書きする。不正な値は既定に戻し、`settings.invalid` を報告する。
 import { format, t } from "../../i18n";
+import { isLogLevel, type LogLevel } from "../log-level";
 import type { NotifyLevel, ProblemSink } from "../types";
 
 export type ThemeChoice = "system" | "light" | "dark";
@@ -9,6 +10,7 @@ export type LanguageChoice = "system" | "ja" | "en";
 export interface UiSettings {
   theme: ThemeChoice;
   language: LanguageChoice;
+  logLevel: LogLevel;
   /** 形の検査と補正は `layout/state.ts`。無ければ undefined。 */
   layout: unknown;
   quickAccess: string[];
@@ -20,6 +22,7 @@ export interface UiSettings {
 export type UiKey =
   | "ui.theme"
   | "ui.language"
+  | "ui.logLevel"
   | "ui.layout"
   | "ui.quickAccess"
   | "ui.keybindings"
@@ -97,6 +100,12 @@ export async function loadUiSettings(
     return fallback;
   };
 
+  let logLevel: LogLevel = "info";
+  if (layer["ui.logLevel"] !== undefined) {
+    if (isLogLevel(layer["ui.logLevel"])) logLevel = layer["ui.logLevel"];
+    else invalid("ui.logLevel");
+  }
+
   let keybindings: unknown[] = [];
   if (layer["ui.keybindings"] !== undefined) {
     if (Array.isArray(layer["ui.keybindings"]))
@@ -107,6 +116,7 @@ export async function loadUiSettings(
   return {
     theme: choice<ThemeChoice>("ui.theme", THEMES),
     language: choice<LanguageChoice>("ui.language", LANGUAGES),
+    logLevel,
     layout: layer["ui.layout"],
     quickAccess: strings("ui.quickAccess", QUICK_ACCESS_MAX, [
       ...DEFAULT_QUICK_ACCESS,

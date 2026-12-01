@@ -1,4 +1,5 @@
 // 導入の確認のダイアログ（011 T025）。選択（OS のダイアログ）→ 確認 → 完了の 3 つ以内の画面。
+// 権限は、一覧で見せるだけ（許可 / 拒否は聞かない）。[許可して導入] が、それらの権限の許可を含む。
 // 名前・説明・発行元は拡張機能の文字列なので、`sanitizeText` を通し、文字として出す。
 import { For, Match, Show, Switch } from "solid-js";
 import { format } from "../../i18n";
@@ -7,11 +8,7 @@ import { sanitizeText } from "../sanitize-text";
 import { useT } from "../solid";
 import { describeFailure } from "./install-failure";
 import type { InstallFlow, InstallState } from "./install-flow";
-import {
-  DecisionButtons,
-  describePermission,
-  PermissionRow,
-} from "./PermissionRow";
+import { PermissionRow } from "./PermissionRow";
 
 const NAME_MAX = 64;
 const VERSION_MAX = 64;
@@ -82,21 +79,11 @@ function Review(props: { flow: InstallFlow; state: () => Reviewing }) {
         <ul class="permission-list">
           <For each={props.state().permissions}>
             {(item) => (
-              <PermissionRow permission={item.permission} risk={item.risk}>
-                <DecisionButtons
-                  label={describePermission(item.permission)}
-                  value={props.state().decisions[item.permission]}
-                  onChange={(decision) =>
-                    props.flow.decide(item.permission, decision)
-                  }
-                />
-              </PermissionRow>
+              <PermissionRow permission={item.permission} risk={item.risk} />
             )}
           </For>
         </ul>
-        <Show when={!props.flow.canInstall()}>
-          <p class="install-hint">{t("extensions.install.permissionsHint")}</p>
-        </Show>
+        <p class="install-hint">{t("extensions.install.permissionsNotice")}</p>
       </Show>
       <div class="dialog-actions">
         <button

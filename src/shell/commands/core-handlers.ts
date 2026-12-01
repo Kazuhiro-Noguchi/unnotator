@@ -1,4 +1,5 @@
 // コアのコマンドのうち、この機能で実装済みの処理を結ぶ。結ばれないものは「未提供」のまま無効に並ぶ。
+import { LOG_LEVELS, type LogLevel } from "../log-level";
 import type { ProjectActions } from "../settings/folder-picker";
 import type { Disposable } from "../types";
 import type { CommandRegistry } from "./registry";
@@ -25,6 +26,7 @@ export interface CoreHandlerDeps {
   openAbout: () => void;
   /** 設定画面を開き、そのページ（例: `advanced`）を選ぶ。 */
   openSettingsPage: (page: string) => void;
+  /** ログレベルを変える（設定にも保存する）。 */
 }
 
 export function provideCoreHandlers(deps: CoreHandlerDeps): Disposable {
@@ -45,7 +47,6 @@ export function provideCoreHandlers(deps: CoreHandlerDeps): Disposable {
   provide("core.app.settings", () => deps.openSettings());
   provide("core.app.about", () => deps.openAbout());
   // 011: パレットだけ（リボンには出さない）。
-  provide("core.extensions.devMode", () => deps.openSettingsPage("advanced"));
   provide("core.extensions.pythonJobs", () => layout.showBottomView("jobs"));
 
   provide("core.view.primarySidebar.toggle", () =>

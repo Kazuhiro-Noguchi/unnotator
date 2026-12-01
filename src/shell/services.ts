@@ -5,6 +5,7 @@ import { detectPlatform } from "./keys/chord";
 import { createKeymap } from "./keys/keymap";
 import { createLayoutStore, defaultLayout } from "./layout/state";
 import { createViewRegistry } from "./layout/views";
+import { createLogLevelStore } from "./log-level";
 import { createNotifyStore } from "./notify/store";
 import { reportProblem } from "./problems";
 import { coreRibbon } from "./ribbon/core-ribbon";
@@ -54,6 +55,11 @@ export function setSettingSaver(
 }
 export const saveUiSetting = (key: string, value: unknown): void =>
   settingSaver(key, value);
+
+/** ログレベル（設定 `ui.logLevel`）。起動時に、設定から読んだ値に入れ替える。 */
+export const logLevel = createLogLevelStore({
+  save: (level) => saveUiSetting("ui.logLevel", level),
+});
 
 export const platform = detectPlatform();
 export const keymap = createKeymap({ ctx, report: reportProblem, platform });

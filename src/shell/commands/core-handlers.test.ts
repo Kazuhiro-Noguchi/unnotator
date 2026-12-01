@@ -98,13 +98,6 @@ describe("コアの処理の結びつけ", () => {
     expect(ui.openAbout).toHaveBeenCalledTimes(1);
   });
 
-  it("core.extensions.devMode は、設定画面の「詳細設定」を開く", async () => {
-    const { commands, ui } = setup();
-    const result = await commands.execute("core.extensions.devMode");
-    expect(result.ok).toBe(true);
-    expect(ui.openSettingsPage).toHaveBeenCalledWith("advanced");
-  });
-
   it("core.extensions.pythonJobs は、ボトムパネルを開いて「ジョブ」を選ぶ", async () => {
     const { commands, layout } = setup();
     const result = await commands.execute("core.extensions.pythonJobs");
@@ -112,19 +105,15 @@ describe("コアの処理の結びつけ", () => {
     expect(layout.showBottomView).toHaveBeenCalledWith("jobs");
   });
 
-  it("この 2 つのコマンドは、プロジェクトを開いていなくても実行できる", () => {
+  it("このコマンドは、プロジェクトを開いていなくても実行できる", () => {
     const { commands } = setup();
-    expect(commands.availability("core.extensions.devMode")().enabled).toBe(
-      true,
-    );
     expect(commands.availability("core.extensions.pythonJobs")().enabled).toBe(
       true,
     );
   });
 
-  it("この 2 つのコマンドは、リボンに出ない（パレットだけ）", () => {
+  it("このコマンドは、リボンに出ない（パレットだけ）", () => {
     const text = JSON.stringify(coreRibbon());
-    expect(text).not.toContain("core.extensions.devMode");
     expect(text).not.toContain("core.extensions.pythonJobs");
   });
 

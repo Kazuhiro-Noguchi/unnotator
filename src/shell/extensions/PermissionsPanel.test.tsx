@@ -60,40 +60,8 @@ describe("PermissionsPanel", () => {
     await mount(["python.spawn"]);
     expect(row("project.read")?.getAttribute("data-state")).toBe("granted");
     expect(row("python.spawn")?.getAttribute("data-state")).toBe("pending");
-    expect(
-      row("project.read")?.querySelector<HTMLInputElement>(".toggle-switch")
-        ?.checked,
-    ).toBe(true);
-    expect(
-      row("python.spawn")?.querySelector<HTMLInputElement>(".toggle-switch")
-        ?.checked,
-    ).toBe(false);
-  });
-
-  it("許可していない権限は [許可] で consent を呼び、表示が変わる", async () => {
-    const fake = await mount(["python.spawn"]);
-    row("python.spawn")
-      ?.querySelector<HTMLInputElement>("input.toggle-switch")
-      ?.click();
-    await tick();
-    expect(fake.calls.filter((c) => c.name === "consent")[0]?.args).toEqual([
-      "acme.tool",
-      ["python.spawn"],
-    ]);
-    expect(row("python.spawn")?.getAttribute("data-state")).toBe("granted");
-  });
-
-  it("許可済みの権限は [取り消し] で revoke を呼び、表示が変わる", async () => {
-    const fake = await mount([]);
-    row("project.read")
-      ?.querySelector<HTMLInputElement>("input.toggle-switch")
-      ?.click();
-    await tick();
-    expect(fake.calls.filter((c) => c.name === "revoke")[0]?.args).toEqual([
-      "acme.tool",
-      ["project.read"],
-    ]);
-    expect(row("project.read")?.getAttribute("data-state")).toBe("pending");
+    // 操作（スイッチ）は置かない
+    expect(document.querySelector(".toggle-switch")).toBeNull();
   });
 
   it("強い権限は、通常と別の枠で、2 つの文言つきで出る", async () => {

@@ -12,6 +12,7 @@ import type { TrustStore } from "../trust/store";
 import type { Disposable } from "../types";
 import type { Notify } from "./ExtensionList";
 import { ExtensionsView } from "./ExtensionsView";
+import { InstallButton } from "./InstallButton";
 import type { ExtensionsPort } from "./port";
 import { createRecommendationStore } from "./recommendations";
 import type { ExtensionSelection } from "./selection";
@@ -71,6 +72,9 @@ export function registerExtensionsView(
     icon: "$(extension)",
     location: "primarySidebar",
     source: "core",
+    // 見出しの右端のアイコン（インストール）
+    headerActions: () =>
+      createComponent(InstallButton, { onInstall: options.onInstall }),
     render: () =>
       createComponent(ExtensionsView, {
         store,

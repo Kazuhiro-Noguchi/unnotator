@@ -1,5 +1,5 @@
 // 設定画面の「詳細設定」ページ（011 T060。ui-behavior.md の 6）。
-// 節の並び: 開発者モード（US6 で足す。`sections.add`）→ 信頼したフォルダ。
+// 節の並び: あとから足した節（`sections.add`）→ 信頼したフォルダ。
 import {
   createSignal,
   For,

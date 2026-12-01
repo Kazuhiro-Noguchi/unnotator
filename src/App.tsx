@@ -50,6 +50,7 @@ import {
   ctx,
   keymap,
   layout,
+  logLevel,
   notify,
   projectNameSignal,
   quickAccess,
@@ -69,11 +70,11 @@ import {
   createAdvancedSections,
 } from "./shell/settings/AdvancedPage";
 import { registerAdvancedPage } from "./shell/settings/advanced-register";
-import { createDevModeSection } from "./shell/settings/DevModeSection";
 import {
   createNativeFolderPicker,
   createProjectActions,
 } from "./shell/settings/folder-picker";
+import { createLogLevelSection } from "./shell/settings/LogLevelSection";
 import {
   createUiSettingsWriter,
   loadUiSettings,
@@ -239,16 +240,7 @@ declareTrustCommands(commandRegistry);
 provideTrustCommands(commandRegistry, trustStore);
 bindTrustStatus({ store: trustStore, status: statusStore });
 const advancedSections = createAdvancedSections();
-// 開発者モード（実行の場・権限・通信の制限は緩まない）。信頼したフォルダの節より上に出る。
-advancedSections.add(
-  createDevModeSection({
-    port: extensionsPort,
-    pickFolder: () =>
-      nativeFolderPicker.pick({
-        title: t("settings.advanced.devMode.folders"),
-      }),
-  }),
-);
+advancedSections.add(createLogLevelSection({ store: logLevel }));
 // 問題の行から、サイドバーの該当の拡張機能を選ぶ。
 const extensionSelection = createExtensionSelection();
 registerAdvancedPage({
@@ -297,6 +289,7 @@ const panelViews = registerPanelViews({
   status: statusStore,
   ctx,
   trust: trustStore,
+  logLevel,
   onChooseTrust: () => trustStore.openChooser(),
   // 出力ビューで、その拡張機能を選ぶのは registerPanelViews の中。ここは、パネルを前に出すだけ。
   onOpenOutput: () => layout.selectBottomTab("output"),
@@ -351,6 +344,7 @@ async function applySettings(): Promise<void> {
   quickAccess.setAll(settings.quickAccess);
   appearance.applyTheme(settings.theme);
   appearance.applyLanguage(settings.language);
+  logLevel.set(settings.logLevel, false);
   setUserKeybindings(settings.keybindings);
   keymap.setLayer("user", "user", settings.keybindings);
   setRecentProjects(settings.recentProjects);

@@ -327,13 +327,11 @@ describe("推奨に載っていても、導入の確認は省かれない", () =
     expect(confirm()?.disabled).toBe(true);
     await flow.confirm();
     expect(names(fake)).not.toContain("install");
+    // 発行元を確認すると、導入できる（導入の確認の操作をするまで、何も導入しない）
     flow.confirmPublisher(true);
-    await flow.confirm();
-    expect(names(fake)).not.toContain("install");
-    flow.decide("project.read", "allow");
-    flow.decide("python.spawn", "deny");
     await flush();
     expect(confirm()?.disabled).toBe(false);
+    expect(names(fake)).not.toContain("install");
     expect(names(fake)).not.toContain("consent");
   });
 });

@@ -127,18 +127,18 @@ describe("詳細設定ページ: 信頼したフォルダ", () => {
 });
 
 describe("詳細設定ページ: 節を足せる構造", () => {
-  it("あとから足した節（開発者モードなど）が、order の順で出る", async () => {
+  it("あとから足した節が、order の順で出る", async () => {
     const s = setup();
     await flush();
     s.sections.add({
-      id: "devmode",
+      id: "extra",
       order: 10,
-      render: () => <section data-section="devmode">dev</section>,
+      render: () => <section data-section="extra">extra</section>,
     });
     await flush();
     const ids = [...s.root.querySelectorAll("[data-section]")].map((e) =>
       e.getAttribute("data-section"),
     );
-    expect(ids).toEqual(["devmode", "trust"]);
+    expect(ids).toEqual(["extra", "trust"]);
   });
 });

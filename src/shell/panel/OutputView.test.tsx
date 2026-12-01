@@ -9,8 +9,9 @@ import {
   type OutputLine,
 } from "../extensions/port";
 import { createExtensionStore } from "../extensions/store";
-import { OutputView } from "./OutputView";
-import { createOutputStore, outputSubscriber } from "./output";
+import { createLogLevelStore } from "../log-level";
+import { OutputToolbar, OutputView } from "./OutputView";
+import { APP_LOG_ID, createOutputStore, outputSubscriber } from "./output";
 
 let dispose: (() => void) | undefined;
 afterEach(() => {
@@ -43,21 +44,30 @@ async function setup(over: Partial<ExtensionsPort> = {}) {
   });
   const extensions = createExtensionStore({ port: fake.port });
   await extensions.refresh();
+  const logLevel = createLogLevelStore({ initial: "debug" });
   const store = createOutputStore({
     port: fake.port,
     subscribeOutput: outputSubscriber(fake.port),
     coalesceMs: 5,
+    ids: () => extensions.rows().map((row) => row.id),
+    level: logLevel.level,
   });
   const root = document.createElement("div");
   document.body.append(root);
   dispose = render(
-    () => <OutputView store={store} extensions={extensions} />,
+    () => (
+      <>
+        <OutputToolbar store={store} extensions={extensions} />
+        <OutputView store={store} extensions={extensions} />
+      </>
+    ),
     root,
   );
   await flush();
   return {
     fake,
     store,
+    logLevel,
     root,
     emit: (p: { ext_id: string }) => fake.emit("output", p),
   };
@@ -67,117 +77,192 @@ const lines = (root: HTMLElement) =>
   [...root.querySelectorAll(".output-line")].map(
     (l) => l.querySelector(".output-text")?.textContent,
   );
+const origins = (root: HTMLElement) =>
+  [...root.querySelectorAll(".output-line")].map(
+    (l) => l.querySelector(".output-origin")?.textContent,
+  );
 const button = (root: HTMLElement, label: string) =>
-  [...root.querySelectorAll("button")].find((b) => b.textContent === label) as
-    | HTMLButtonElement
-    | undefined;
-const extSelect = (root: HTMLElement) =>
-  root.querySelector(".output-ext") as HTMLSelectElement;
-const kindSelect = (root: HTMLElement) =>
-  root.querySelector(".output-kind") as HTMLSelectElement;
+  [...root.querySelectorAll("button")].find(
+    (b) => b.textContent === label || b.getAttribute("aria-label") === label,
+  ) as HTMLButtonElement | undefined;
+const scopeSelect = (root: HTMLElement) =>
+  root.querySelector(".output-scope") as HTMLSelectElement;
+const search = (root: HTMLElement) =>
+  root.querySelector(".output-search") as HTMLInputElement;
 const choose = async (el: HTMLSelectElement, value: string) => {
   el.value = value;
   el.dispatchEvent(new Event("change", { bubbles: true }));
   await flush();
 };
+const type = async (el: HTMLInputElement, value: string) => {
+  el.value = value;
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  await flush();
+};
 
-describe("OutputView", () => {
-  it("拡張機能の選択肢は、表示名で並び、選ぶまで行は出ない", async () => {
-    const s = await setup();
-    const options = [...extSelect(s.root).options].filter((o) => o.value);
-    expect(options.map((o) => [o.value, o.textContent])).toEqual([
+const logs: Record<string, OutputLine[]> = {
+  "a.ext": [
+    { at_ms: 10, level: "info", text: "a-log", source: "extension" },
+    { at_ms: 30, level: "info", text: "a-stderr", source: "python" },
+    { at_ms: 40, level: "debug", text: "activated in 12 ms", source: "app" },
+  ],
+  "b.ext": [{ at_ms: 20, level: "warn", text: "b-warn", source: "extension" }],
+  [APP_LOG_ID]: [
+    { at_ms: 5, level: "info", text: "[unnotator_lib] boot", source: "app" },
+  ],
+};
+
+describe("OutputView（仕様: 発生元・レベル・時刻で、1 つにまとまる）", () => {
+  const open = () =>
+    setup({
+      outputTail: async (id: string) => logs[id] ?? [],
+    });
+
+  it("操作は、発生元の範囲・レベルの下限・検索・消去（アイコンだけ）だけ", async () => {
+    const s = await open();
+    expect(scopeSelect(s.root)).not.toBeNull();
+    expect(search(s.root)).not.toBeNull();
+    expect(button(s.root, "Load all")).toBeUndefined();
+    expect(button(s.root, "Clear")?.textContent).toBe("");
+    // 以前の「種別」「出どころ」の選択は無い
+    expect(s.root.querySelector(".output-kind")).toBeNull();
+    expect(s.root.querySelector(".output-source")).toBeNull();
+    expect(s.root.querySelectorAll("select")).toHaveLength(1);
+  });
+
+  it("初めは「すべて」で、何も選ばなくても、全部の行が時刻順に出る", async () => {
+    const s = await open();
+    expect(scopeSelect(s.root).value).toBe("all");
+    expect(lines(s.root)).toEqual([
+      "[unnotator_lib] boot",
+      "a-log",
+      "b-warn",
+      "a-stderr",
+      "activated in 12 ms",
+    ]);
+  });
+
+  it("発生元の選択肢: すべて / アプリ本体 / すべての拡張機能 / 各拡張機能（表示名）", async () => {
+    const s = await open();
+    expect(
+      [...scopeSelect(s.root).options].map((o) => [o.value, o.textContent]),
+    ).toEqual([
+      ["all", "All"],
+      ["app", "App"],
+      ["extensions", "All extensions"],
       ["a.ext", "Alpha"],
       ["b.ext", "Beta"],
     ]);
-    expect(lines(s.root)).toEqual([]);
-    expect(s.root.textContent).toContain(t("output.pick"));
   });
 
-  it("選ぶと、その拡張機能のログだけが出る（ほかのログと混ぜない）", async () => {
-    const logs: Record<string, OutputLine[]> = {
-      "a.ext": [{ at_ms: 1, level: "info", text: "from a" }],
-      "b.ext": [{ at_ms: 2, level: "warn", text: "from b" }],
-    };
-    const s = await setup({
-      outputTail: async (id: string) => logs[id] ?? [],
-    });
-    await choose(extSelect(s.root), "a.ext");
-    expect(lines(s.root)).toEqual(["from a"]);
-    await choose(extSelect(s.root), "b.ext");
-    expect(lines(s.root)).toEqual(["from b"]);
+  it("行の発生元の表示: 拡張機能の名前 / 「名前 · Python」/ 「アプリ本体」/ 「アプリ本体 › 名前」", async () => {
+    const s = await open();
+    expect(origins(s.root)).toEqual([
+      "App",
+      "Alpha",
+      "Beta",
+      "Alpha · Python",
+      "App › Alpha",
+    ]);
+  });
+
+  it("個別の拡張機能を選ぶと、その拡張機能のログ・Python・計測が出る", async () => {
+    const s = await open();
+    await choose(scopeSelect(s.root), "a.ext");
+    expect(lines(s.root)).toEqual(["a-log", "a-stderr", "activated in 12 ms"]);
+  });
+
+  it("アプリ本体を選ぶと、発生元が app の行だけ", async () => {
+    const s = await open();
+    await choose(scopeSelect(s.root), "app");
+    expect(lines(s.root)).toEqual([
+      "[unnotator_lib] boot",
+      "activated in 12 ms",
+    ]);
+  });
+
+  it("設定のログレベルを変えると、すぐ絞られる（パネルには選択を置かない）", async () => {
+    const s = await open();
+    expect(s.root.querySelector(".output-level-filter")).toBeNull();
+    s.logLevel.set("warn");
+    await flush();
+    expect(lines(s.root)).toEqual(["b-warn"]);
+  });
+
+  it("検索で、本文に含まれる行だけに絞れる", async () => {
+    const s = await open();
+    await type(search(s.root), "stderr");
+    expect(lines(s.root)).toEqual(["a-stderr"]);
+  });
+
+  it("絞り込みの結果が空のときは、何も出さない（空白）", async () => {
+    const s = await open();
+    await type(search(s.root), "zzz");
+    expect(s.root.querySelector(".output-lines")).toBeNull();
+    expect(s.root.querySelector(".panel-empty")).toBeNull();
   });
 
   it("<b>x</b>・<img onerror> は文字のまま出る（要素にならない）", async () => {
     const s = await setup({
-      outputTail: async () => [
-        { at_ms: 1, level: "info", text: "<b>x</b>" },
-        { at_ms: 2, level: "error", text: "<img src=x onerror=alert(1)>" },
-      ],
+      outputTail: async (id: string) =>
+        id === "a.ext"
+          ? [
+              {
+                at_ms: 1,
+                level: "info",
+                text: "<b>x</b><img src=x onerror=alert(1)>",
+                source: "extension",
+              },
+            ]
+          : [],
     });
-    await choose(extSelect(s.root), "a.ext");
-    expect(lines(s.root)).toEqual(["<b>x</b>", "<img src=x onerror=alert(1)>"]);
-    expect(s.root.querySelector(".output-lines b")).toBeNull();
-    expect(s.root.querySelector(".output-lines img")).toBeNull();
-  });
-
-  it("種別を Python の標準エラーにすると、pythonLogTail の内容に替わる", async () => {
-    const s = await setup({
-      outputTail: async () => [{ at_ms: 1, level: "info", text: "ext log" }],
-      pythonLogTail: async () => "py <b>err</b>\n",
-    });
-    await choose(extSelect(s.root), "a.ext");
-    await choose(kindSelect(s.root), "python");
-    expect(lines(s.root)).toEqual(["py <b>err</b>"]);
-    expect(s.root.querySelector(".output-lines b")).toBeNull();
-  });
-
-  it("[消去] で表示が空になり、バッファは消えない", async () => {
-    const s = await setup({
-      outputTail: async () => [{ at_ms: 1, level: "info", text: "one" }],
-    });
-    await choose(extSelect(s.root), "a.ext");
-    button(s.root, t("output.clear"))?.click();
-    await flush();
-    expect(lines(s.root)).toEqual([]);
-    expect(s.fake.calls.some((c) => c.name === "revoke")).toBe(false);
-  });
-
-  it("[全文を読み込む] で上限を上げて読み直す", async () => {
-    const s = await setup({ pythonLogTail: async () => "x\n" });
-    await choose(extSelect(s.root), "a.ext");
-    await choose(kindSelect(s.root), "python");
-    button(s.root, t("output.loadAll"))?.click();
-    await flush();
-    const calls = s.fake.calls.filter((c) => c.name === "pythonLogTail");
-    expect((calls.at(-1)?.args[1] as number) > 64 * 1024).toBe(true);
-  });
-
-  it("拡張機能を選ぶまで、[消去]・[全文を読み込む] は押せない", async () => {
-    const s = await setup();
-    expect(button(s.root, t("output.clear"))?.disabled).toBe(true);
-    expect(button(s.root, t("output.loadAll"))?.disabled).toBe(true);
-    await choose(extSelect(s.root), "a.ext");
-    expect(button(s.root, t("output.clear"))?.disabled).toBe(false);
+    expect(s.root.querySelector(".output-text b")).toBeNull();
+    expect(s.root.querySelector(".output-text img")).toBeNull();
+    expect(lines(s.root)).toEqual(["<b>x</b><img src=x onerror=alert(1)>"]);
   });
 
   it("出力のイベントで、新しい行が増える", async () => {
-    let buffer: OutputLine[] = [{ at_ms: 1, level: "info", text: "first" }];
-    const s = await setup({ outputTail: async () => buffer });
-    await choose(extSelect(s.root), "a.ext");
-    buffer = [...buffer, { at_ms: 2, level: "info", text: "second" }];
+    let buffer: OutputLine[] = [
+      { at_ms: 1, level: "info", text: "first", source: "extension" },
+    ];
+    const s = await setup({
+      outputTail: async (id: string) => (id === "a.ext" ? buffer : []),
+    });
+    buffer = [
+      ...buffer,
+      { at_ms: 2, level: "info", text: "second", source: "extension" },
+    ];
     s.emit({ ext_id: "a.ext" });
     await new Promise((r) => setTimeout(r, 30));
     await flush();
     expect(lines(s.root)).toEqual(["first", "second"]);
   });
 
-  it("store.select で外から選べる（問題の [出力を開く]）", async () => {
+  it("[消去] で表示が空になり、あとから出た行だけが出る", async () => {
+    let buffer: OutputLine[] = [
+      { at_ms: 1, level: "info", text: "old", source: "extension" },
+    ];
     const s = await setup({
-      outputTail: async () => [{ at_ms: 1, level: "info", text: "hi" }],
+      outputTail: async (id: string) => (id === "a.ext" ? buffer : []),
     });
+    button(s.root, "Clear")?.click();
+    await flush();
+    expect(lines(s.root)).toEqual([]);
+    buffer = [
+      ...buffer,
+      { at_ms: 2, level: "info", text: "new", source: "extension" },
+    ];
+    s.emit({ ext_id: "a.ext" });
+    await new Promise((r) => setTimeout(r, 30));
+    await flush();
+    expect(lines(s.root)).toEqual(["new"]);
+  });
+
+  it("store.select で外から選べる（問題の [出力を開く]）", async () => {
+    const s = await open();
     await s.store.select("b.ext");
     await flush();
-    expect(extSelect(s.root).value).toBe("b.ext");
-    expect(lines(s.root)).toEqual(["hi"]);
+    expect(scopeSelect(s.root).value).toBe("b.ext");
+    expect(lines(s.root)).toEqual(["b-warn"]);
   });
 });

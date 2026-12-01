@@ -4,6 +4,7 @@ import { createComponent } from "solid-js";
 import type { ExtensionsPort } from "../extensions/port";
 import type { ExtensionStore } from "../extensions/store";
 import type { ViewRegistry } from "../layout/views";
+import type { LogLevelStore } from "../log-level";
 import { problemStore } from "../problems";
 import type { StatusStore } from "../status/store";
 import type { TrustStore } from "../trust/store";
@@ -14,7 +15,7 @@ import {
 } from "./blocked-problems";
 import { JobsView } from "./JobsView";
 import { bindJobStatus, createJobStore, type JobStore } from "./jobs";
-import { OutputView } from "./OutputView";
+import { OutputToolbar, OutputView } from "./OutputView";
 import {
   createOutputStore,
   type OutputStore,
@@ -40,6 +41,8 @@ export interface RegisterPanelViewsOptions {
    * 出力ビューで、その拡張機能を選ぶのは、ここで済ませる。
    */
   onOpenOutput?: (extId: string) => void;
+  /** ログレベルの下限（設定 `ui.logLevel`）。これより低い行は、「出力」に出さない。設定の詳細設定で変える。 */
+  logLevel?: Pick<LogLevelStore, "level" | "set"> | undefined;
   /** 問題の [拡張機能を開く]（サイドバーの該当の拡張機能を選んで表示する）。 */
   onOpenExtension?: ((extId: string) => void) | undefined;
   /** シェルの問題の集まり。既定は `problemStore`。 */
@@ -84,7 +87,10 @@ export function registerPanelViews(
   const output = createOutputStore({
     port,
     subscribeOutput: outputSubscriber(port),
+    ids: () => extensions.rows().map((row) => row.id),
+    level: options.logLevel?.level,
   });
+  void output.refresh();
   const openOutput = (extId: string) => {
     void output.select(extId);
     options.onOpenOutput?.(extId);
@@ -107,6 +113,11 @@ export function registerPanelViews(
     icon: "$(output)",
     location: "panel",
     source: "core",
+    headerActions: () =>
+      createComponent(OutputToolbar, {
+        store: output,
+        extensions,
+      }),
     render: () => createComponent(OutputView, { store: output, extensions }),
   });
   const jobsRegistration = views.register({

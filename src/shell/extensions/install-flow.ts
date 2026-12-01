@@ -1,7 +1,8 @@
 // 拡張機能の導入の流れ（011 data-model.md の 3.2）。
 // `idle → picking → inspecting → reviewing → installing → done | failed`。
 // 画面は、この状態だけを見て描く。`reviewing` で閉じる・キャンセルしたら、何も導入しない。
-// 許可した権限だけ `consent` を呼ぶ（拒否した権限は記録しない）。
+// 導入は、宣言された権限（更新のときは増えた権限）を許可することを含む（権限ごとの許可 / 拒否は聞かない）。
+// 導入に成功したあと、それらの権限の `consent` を呼ぶ。許可を外したいときは、導入のあとに、詳細のダイアログで外す。
 // 発行元が未知（記録に無い・書かれていない）なら、発行元の確認も要る。これは権限の同意の代わりにならない（R4）。
 
 import { type Accessor, createSignal } from "solid-js";
@@ -12,8 +13,6 @@ import {
   type PermissionInfo,
   parseInstallFailure,
 } from "./port";
-
-export type Decision = "allow" | "deny";
 
 /** 失敗の分類（`code`）と詳細。文言は画面が i18n で決める。 */
 export type InstallFailure = { code: string; detail: InstallFailureDetail };
@@ -26,9 +25,8 @@ export type InstallState =
       phase: "reviewing";
       path: string;
       summary: PackageSummary;
-      /** 利用者に聞く権限（強い権限が先頭）。更新のときは増えたものだけ。 */
+      /** 導入で許可する権限（強い権限が先頭）。更新のときは増えたものだけ。 */
       permissions: PermissionInfo[];
-      decisions: Record<string, Decision>;
       /** 発行元が未知で、確認が要る（`publisher_known` が偽）。 */
       needsPublisherConfirmation: boolean;
       /** 利用者が、発行元の確認にチェックしたか。 */
@@ -59,10 +57,9 @@ export type InstallFlow = {
   state: Accessor<InstallState>;
   /** ファイルを選び、検査して、確認の画面まで進める。 */
   start(): Promise<void>;
-  decide(permission: string, decision: Decision): void;
   /** 発行元の確認のチェック。権限の選択の代わりにならない。 */
   confirmPublisher(confirmed: boolean): void;
-  /** 導入できるか。発行元の確認が要るなら済み、かつ、すべての権限を選び終えたとき（`reviewing` のときだけ真になりうる）。 */
+  /** 導入できるか。発行元の確認が要るなら済んでいるとき（`reviewing` のときだけ真になりうる）。 */
   canInstall(): boolean;
   confirm(): Promise<void>;
   /** 閉じる・キャンセル。何も導入しない。 */
@@ -89,8 +86,8 @@ function failureOf(error: unknown): InstallFailure {
   return { code, detail: parseInstallFailure(message) };
 }
 
-/** 利用者に聞く権限。更新のときは、増えたものだけ。強い権限を先頭にする（同じ強さでは宣言の順）。 */
-function permissionsToAsk(summary: PackageSummary): PermissionInfo[] {
+/** 導入で許可する権限。更新のときは、増えたものだけ。強い権限を先頭にする（同じ強さでは宣言の順）。 */
+function permissionsToGrant(summary: PackageSummary): PermissionInfo[] {
   const asked =
     summary.installed_versions.length === 0
       ? summary.permissions
@@ -156,8 +153,7 @@ export function createInstallFlow(options: InstallFlowOptions): InstallFlow {
       phase: "reviewing",
       path,
       summary,
-      permissions: permissionsToAsk(summary),
-      decisions: {},
+      permissions: permissionsToGrant(summary),
       needsPublisherConfirmation: !summary.publisher_known,
       publisherConfirmed: false,
     });
@@ -171,22 +167,11 @@ export function createInstallFlow(options: InstallFlowOptions): InstallFlow {
     setState({ ...current, publisherConfirmed: confirmed });
   }
 
-  function decide(permission: string, decision: Decision): void {
-    const current = state();
-    if (current.phase !== "reviewing") return;
-    if (!current.permissions.some((p) => p.permission === permission)) return;
-    setState({
-      ...current,
-      decisions: { ...current.decisions, [permission]: decision },
-    });
-  }
-
   function canInstall(): boolean {
     const current = state();
     return (
       current.phase === "reviewing" &&
-      (!current.needsPublisherConfirmation || current.publisherConfirmed) &&
-      current.permissions.every((p) => current.decisions[p.permission])
+      (!current.needsPublisherConfirmation || current.publisherConfirmed)
     );
   }
 
@@ -194,8 +179,7 @@ export function createInstallFlow(options: InstallFlowOptions): InstallFlow {
     const current = state();
     if (current.phase !== "reviewing" || !canInstall()) return;
     const mine = ++generation;
-    const { path, summary, permissions, decisions, publisherConfirmed } =
-      current;
+    const { path, summary, permissions, publisherConfirmed } = current;
     setState({ phase: "installing", path, summary });
     try {
       // 発行元の確認（チェック）の結果を渡す。未知の発行元を確認なしで導入しようとすると、Rust が拒む。
@@ -208,10 +192,9 @@ export function createInstallFlow(options: InstallFlowOptions): InstallFlow {
         alreadyInstalled(outcome.id, outcome.version);
         return;
       }
-      const allowed = permissions
-        .filter((p) => decisions[p.permission] === "allow")
-        .map((p) => p.permission);
-      if (allowed.length > 0) await port.consent(outcome.id, allowed);
+      // 導入で、宣言された権限（更新のときは増えた権限）を許可する。
+      const granted = permissions.map((p) => p.permission);
+      if (granted.length > 0) await port.consent(outcome.id, granted);
       if (mine !== generation) return;
       setState({
         phase: "done",
@@ -240,7 +223,6 @@ export function createInstallFlow(options: InstallFlowOptions): InstallFlow {
   return {
     state,
     start,
-    decide,
     confirmPublisher,
     canInstall,
     confirm,

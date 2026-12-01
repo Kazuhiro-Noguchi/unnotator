@@ -79,6 +79,68 @@
   font-weight: 600;
 }
 
+.tab-list {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.tab-list button {
+  flex: none;
+}
+
+.tab-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-weight: 400;
+}
+
+.tab-strip {
+  position: relative;
+}
+
+.tab-overflow {
+  flex: none;
+}
+
+.tab-overflow-menu {
+  position: absolute;
+  top: 100%;
+  left: 8px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 140px;
+  padding: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-island);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--color-fg) 20%, transparent);
+}
+
+.tab-overflow-menu button {
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-fg);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.tab-overflow-menu button:hover {
+  background: var(--state-hover);
+}
+
+.tab-overflow-menu button[aria-checked="true"] {
+  font-weight: 600;
+}
+
 .tab-strip button {
   border: 0;
   border-bottom: 2px solid transparent;
@@ -2609,9 +2671,27 @@ fieldset.ribbon-group {
 /* ボトムパネル「出力」 */
 .output-toolbar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 6px 8px;
+  gap: 6px;
+}
+
+.output-search {
+  width: 160px;
+  padding: 2px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-fg);
+}
+
+.output-scope,
+.output-level-filter {
+  max-width: 160px;
+  padding: 2px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-fg);
 }
 
 .output-ext,
@@ -2632,13 +2712,13 @@ fieldset.ribbon-group {
 }
 
 .output-line {
-  display: flex;
-  gap: 8px;
+  display: block;
   padding: 1px 4px;
 }
 
+.output-time,
 .output-level {
-  flex: none;
+  margin-right: 8px;
   color: var(--color-fg-muted);
 }
 
@@ -2650,8 +2730,8 @@ fieldset.ribbon-group {
   color: var(--color-warning);
 }
 
+/* 1 行は、時刻・レベル・発生元・本文を続けて流す。右端で折り返した続きは、行頭（時刻の下）から始まる。 */
 .output-text {
-  min-width: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -2660,24 +2740,6 @@ fieldset.ribbon-group {
 .extension-row[aria-current="true"] {
   background: var(--color-selection);
   color: var(--color-on-selection);
-}
-
-/* 詳細設定: 開発者モード */
-.devmode-switch-label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.devmode-folders {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 8px;
-}
-
-.devmode-folders h5 {
-  margin: 0;
 }
 
 /* 権限のアイコン・トグルスイッチ */
@@ -2753,14 +2815,17 @@ fieldset.ribbon-group {
 
 /* 詳細ダイアログ: 名前の行の右端に [削除] */
 .extension-detail-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: 12px;
+}
+
+.extension-detail-head .extension-icon {
+  grid-row: 1 / span 2;
 }
 
 .extension-detail-head .extension-detail-titles {
-  flex: 1 1 auto;
   min-width: 0;
 }
 
@@ -2834,4 +2899,83 @@ fieldset.ribbon-group {
 .extension-detail-head .extension-icon {
   margin-top: 2px;
   margin-right: 4px;
+}
+
+/* 出力: 1 行は「レベル・発生元・本文」。発生元は、拡張機能の名前 / 「名前 · Python」/ 「アプリ本体（› 拡張機能の名前）」 */
+.output-origin {
+  margin-right: 8px;
+  color: var(--color-fg-muted);
+  white-space: nowrap;
+}
+
+.output-line[data-origin="app"] .output-origin {
+  font-style: italic;
+}
+
+.output-line[data-level="debug"] {
+  color: var(--color-fg-muted);
+}
+
+.output-search {
+  min-width: 120px;
+}
+
+/* 詳細設定「ログ」: ログレベルの選択 */
+.log-level-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.extension-detail-tabs {
+  margin-top: 8px;
+  padding-inline: 0;
+  background: transparent;
+}
+
+.extension-detail-body {
+  padding-top: 10px;
+}
+
+.extension-detail-summary {
+  grid-column: 2 / -1;
+  margin: 2px 0 0;
+  color: var(--color-fg-muted);
+  font-weight: 400;
+}
+
+.markdown h4,
+.markdown h5,
+.markdown h6 {
+  margin: 12px 0 4px;
+}
+
+.markdown p,
+.markdown ul,
+.markdown ol,
+.markdown blockquote {
+  margin: 6px 0;
+}
+
+.markdown blockquote {
+  padding-left: 10px;
+  border-left: 3px solid var(--color-border);
+  color: var(--color-fg-muted);
+}
+
+.markdown code {
+  font-family: ui-monospace, monospace;
+  font-size: 0.92em;
+}
+
+.markdown pre {
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.markdown hr {
+  border: 0;
+  border-top: 1px solid var(--color-border);
 }

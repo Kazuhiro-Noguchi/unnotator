@@ -39,6 +39,8 @@ function row(id: string, over: Partial<ExtensionRow> = {}): ExtensionRow {
     publisher: null,
     description: null,
     icon: null,
+    readme: null,
+    changelog: null,
     status: "enabled",
     disabledReason: null,
     origin: "installed",

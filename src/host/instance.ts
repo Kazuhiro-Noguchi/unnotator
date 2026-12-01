@@ -1,5 +1,5 @@
 // アプリで使う拡張機能ホスト（1 つだけ）。実際の IPC・通知・問題ビューにつなぐ。
-import { detectLanguage, onLanguageChange, t } from "../i18n";
+import { detectLanguage } from "../i18n";
 import { commands, events } from "../ipc";
 import { explorer } from "../shell/explorer/instance";
 import { activeLabel } from "../shell/labels/instance";
@@ -28,6 +28,7 @@ import { createHostApp } from "./host-api/host-app";
 import { realHostIpc } from "./host-api/ipc";
 import { createManifestIndex } from "./host-api/manifests";
 import { toLabel } from "./host-api/mappers";
+import { bindLoadingStatus } from "./loading-status";
 import { createExtensionHost, type ExtensionInfo } from "./service";
 
 function base(): string {
@@ -242,33 +243,10 @@ function bindState(): void {
     .catch(() => {});
 }
 
-/** ステータスバーの「拡張機能を読み込んでいます」。読み込みの最中だけ出る。 */
-const LOADING_STATUS_KEY = { source: "core", id: "extensions.loading" };
-function bindLoadingStatus(): void {
-  const update = () => {
-    if (!extensionHost.loading()) {
-      statusStore.setItem(null, LOADING_STATUS_KEY);
-      return;
-    }
-    statusStore.setItem(
-      {
-        ...LOADING_STATUS_KEY,
-        alignment: "left",
-        priority: 40,
-        text: t("extensions.loading", detectLanguage()),
-      },
-      LOADING_STATUS_KEY,
-    );
-  };
-  extensionHost.onDidChangeLoading(update);
-  onLanguageChange(update);
-  update();
-}
-
 /** 起動時に 1 回。登録簿の変更（導入・削除・有効 / 無効）でも読み直す。 */
 export function startExtensionHost(): void {
   bindState();
-  bindLoadingStatus();
+  bindLoadingStatus({ host: extensionHost, status: statusStore });
   contributesSync.start();
   void extensionHost.startup().catch(() => {});
   void events.extensionsChanged

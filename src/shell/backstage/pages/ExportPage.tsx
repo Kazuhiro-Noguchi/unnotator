@@ -1,7 +1,15 @@
 // 書き出しのタブ（T030。contracts/ui-behavior.md の 2・5）: 形式の一覧 → 共通の設定 → 実行ボタン → 結果。
 // 拡張機能の文字（形式名・拡張機能名・失敗の理由）は、テキストとしてだけ出す（HTML として解釈しない）。
-import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  onCleanup,
+  Show,
+} from "solid-js";
 import { format } from "../../../i18n";
+import { sanitizeText } from "../../sanitize-text";
 import { useT } from "../../solid";
 import {
   CommonOptions,
@@ -15,6 +23,11 @@ import {
 import OptionsForm from "../../transfer/options-form/OptionsForm";
 import { createOptionsState } from "../../transfer/options-form/options-state";
 import type { PorterEntry, PorterList } from "../../transfer/porters";
+import type {
+  Preflight,
+  PreflightState,
+  TypeWarning,
+} from "../../transfer/preflight";
 import { type ReportContext, summarizeReport } from "../../transfer/report";
 import type { RunReport, TransferRunner } from "../../transfer/runner";
 import type { SavedOptions } from "../../transfer/saved-options";
@@ -37,6 +50,14 @@ export interface ExportPageDeps {
   confirm(message: string): Promise<boolean>;
   /** サイドバーの拡張機能を開く（形式が 0 件のときの導線）。 */
   openExtensions(): void;
+  /**
+   * 書き出されない種別の警告（US5。FR-035〜FR-037）。無ければ、警告を出さず、確認もしない。
+   * 画面の帯は `state` と `subscribe`、実行前の確認は `check`（その場で数え直す）を使う。
+   */
+  preflight?: Pick<
+    Preflight,
+    "state" | "subscribe" | "update" | "clear" | "check"
+  >;
   /** 結果を、通知・「問題」・「出力」へ出す。 */
   onReport(report: RunReport, context: ReportContext): void;
 }
@@ -74,6 +95,51 @@ export default function ExportPage(props: { deps: ExportPageDeps }) {
     return commonProblem(value(), selectedCount()) ?? options.problem();
   });
 
+  // 書き出されない種別の警告。対象・ラベル・形式が変わったときだけ、数え直しを頼む（出力先の入力では頼まない）。
+  const preflight = deps.preflight;
+  const [warning, setWarning] = createSignal<PreflightState>(
+    preflight?.state() ?? { status: "idle" },
+  );
+  if (preflight !== undefined) {
+    onCleanup(preflight.subscribe(() => setWarning(preflight.state())));
+    onCleanup(() => preflight.clear());
+    const scopeKey = createMemo(() => {
+      const porter = selected();
+      if (porter === undefined) return null;
+      const v = value();
+      // 対象が決まらない入力（選択中なのに 0 件・ラベルを選んでいない）は、数えない。
+      if (v.assets === "selected" && selectedCount() === 0) return null;
+      if (v.labelMode === "chosen" && v.labelIds.length === 0) return null;
+      return JSON.stringify([porter.key, toScope(v, deps.selectedAssetIds())]);
+    });
+    createEffect(() => {
+      const porter = selected();
+      if (scopeKey() === null || porter === undefined) {
+        preflight.clear();
+        return;
+      }
+      preflight.update(
+        toScope(value(), deps.selectedAssetIds()),
+        porter.annotationTypes,
+      );
+    });
+  }
+
+  const warningList = (warnings: readonly TypeWarning[]) =>
+    warnings
+      .map((w) =>
+        format(t("transfer.warning.item"), {
+          type: sanitizeText(w.type, 80),
+          count: w.count,
+        }),
+      )
+      .join(" / ");
+
+  const readyWarnings = (): readonly TypeWarning[] => {
+    const state = warning();
+    return state.status === "ready" ? state.warnings : [];
+  };
+
   const reasonText = () => {
     const key = problem();
     return key === null ? undefined : t(key);
@@ -104,6 +170,24 @@ export default function ExportPage(props: { deps: ExportPageDeps }) {
       overwriteConfirmed: false,
     };
     setResult(null);
+    if (preflight !== undefined) {
+      // 実行の時点で数え直す（帯が「確認中」でも、古くても、漏らさない）。
+      let message: string | null = null;
+      try {
+        const warnings = await preflight.check(
+          request.scope,
+          porter.annotationTypes,
+        );
+        if (warnings.length > 0) {
+          message = format(t("transfer.warning.confirm"), {
+            list: warningList(warnings),
+          });
+        }
+      } catch {
+        message = t("transfer.warning.unknown");
+      }
+      if (message !== null && !(await deps.confirm(message))) return;
+    }
     try {
       let report = await deps.runner.startExport(request);
       if (report.failure?.code === "exists") {
@@ -204,6 +288,33 @@ export default function ExportPage(props: { deps: ExportPageDeps }) {
                   onChange={options.setValue}
                   disabled={active()}
                 />
+              </Show>
+              <Show when={warning().status === "counting"}>
+                <p class="transfer-warning-counting">
+                  {t("transfer.warning.counting")}
+                </p>
+              </Show>
+              <Show when={warning().status === "error"}>
+                <p class="transfer-warning-error">
+                  {t("transfer.warning.error")}
+                </p>
+              </Show>
+              <Show when={readyWarnings().length > 0}>
+                <div class="transfer-warning" role="status">
+                  <p>{t("transfer.warning.title")}</p>
+                  <ul>
+                    <For each={readyWarnings()}>
+                      {(w) => (
+                        <li>
+                          {format(t("transfer.warning.item"), {
+                            type: sanitizeText(w.type, 80),
+                            count: w.count,
+                          })}
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                </div>
               </Show>
               <RunView runner={deps.runner} />
               <div class="transfer-actions">

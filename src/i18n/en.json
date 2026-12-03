@@ -581,5 +581,11 @@
   "transfer.options.error.enum": "Choose one of the options.",
   "transfer.options.choose": "Choose…",
   "transfer.reason.optionsInvalid": "The format settings have errors.",
-  "transfer.reason.optionsUnsupported": "The settings of this format are not supported in this version."
+  "transfer.reason.optionsUnsupported": "The settings of this format are not supported in this version.",
+  "transfer.warning.counting": "Checking for types that will not be exported…",
+  "transfer.warning.title": "These annotation types are not exported by this format.",
+  "transfer.warning.item": "{type}: {count}",
+  "transfer.warning.confirm": "Some types will not be exported ({list}). Continue?",
+  "transfer.warning.unknown": "Could not check for types that will not be exported. Continue?",
+  "transfer.warning.error": "Could not check for types that will not be exported."
 }

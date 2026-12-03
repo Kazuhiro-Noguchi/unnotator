@@ -22,6 +22,7 @@ import { createTransferGuard } from "./shell/transfer/guard";
 import { bindTransferLock } from "./shell/transfer/lock";
 import { createTransferPort } from "./shell/transfer/port";
 import { createPorterList } from "./shell/transfer/porters";
+import { createPreflight } from "./shell/transfer/preflight";
 import { type ReportContext, reportRun } from "./shell/transfer/report";
 import { createTransferRunner, type RunReport } from "./shell/transfer/runner";
 import { createSavedOptions } from "./shell/transfer/saved-options";
@@ -151,6 +152,7 @@ export function installTransferUi(options: {
 
   provideExportPage({
     porters,
+    preflight: createPreflight({ port: transferPort }),
     runner,
     selectedAssetIds: () => {
       const current = explorer.current.get();

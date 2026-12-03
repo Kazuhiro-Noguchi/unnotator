@@ -581,5 +581,11 @@
   "transfer.options.error.enum": "選択肢の中から選んでください。",
   "transfer.options.choose": "選んでください",
   "transfer.reason.optionsInvalid": "形式の設定に誤りがあります。",
-  "transfer.reason.optionsUnsupported": "この形式の設定は、この版では扱えません。"
+  "transfer.reason.optionsUnsupported": "この形式の設定は、この版では扱えません。",
+  "transfer.warning.counting": "書き出されない種別を確認中…",
+  "transfer.warning.title": "次の種別は、この形式では書き出されません。",
+  "transfer.warning.item": "{type}: {count} 件",
+  "transfer.warning.confirm": "書き出されない種別があります（{list}）。続行しますか？",
+  "transfer.warning.unknown": "書き出されない種別があるか確認できませんでした。続行しますか？",
+  "transfer.warning.error": "書き出されない種別を確認できませんでした。"
 }

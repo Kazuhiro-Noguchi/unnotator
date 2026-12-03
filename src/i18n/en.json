@@ -358,7 +358,7 @@
   "extensions.install.permissions": "Permissions needed",
   "extensions.install.permissionsAdded": "New permissions",
   "extensions.install.permissionsNone": "No permissions need your decision.",
-  "extensions.install.permissionsNotice": "Choosing Allow and install grants these permissions. You can turn each one off later in the extension's details.",
+  "extensions.install.permissionsNotice": "Choosing Install grants these permissions.",
   "extensions.install.confirm": "Install",
   "extensions.install.cancel": "Cancel",
   "extensions.install.close": "Close",

@@ -2,7 +2,7 @@
 //!
 //! 差分は行の変更（`RowOp`）から機械的に作る。購読者へはコミットの後に通知する。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::Connection;
 use rusqlite::types::Value;
@@ -118,10 +118,12 @@ impl ChangeSet {
         };
 
         let mut changes = Vec::new();
+        // 重複の判定は集合で行う（列の線形探索だと、アセット数に対して 2 乗で遅くなる）。順序は初出の順。
         let mut asset_ids: Vec<String> = Vec::new();
+        let mut seen_assets: HashSet<String> = HashSet::new();
         let mut add_asset = |asset: Option<String>| {
             if let Some(asset) = asset
-                && !asset_ids.contains(&asset)
+                && seen_assets.insert(asset.clone())
             {
                 asset_ids.push(asset);
             }

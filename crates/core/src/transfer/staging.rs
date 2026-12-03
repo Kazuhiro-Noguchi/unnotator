@@ -10,7 +10,7 @@ use crate::command::Command;
 use crate::error::StoreError;
 
 /// 1 回の取り込みで溜められるコマンド数。
-pub const STAGING_COMMAND_LIMIT: usize = 2_000_000;
+pub const STAGING_COMMAND_LIMIT: usize = 1_000_000;
 /// 1 回の `append` で足せるコマンド数。
 pub const APPEND_COMMAND_LIMIT: usize = 5_000;
 /// 1 回の `append` で足せる大きさ（JSON にしたバイト数の合計）。

@@ -6,7 +6,10 @@ use std::path::Path;
 
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, params};
-use serde_json::{Value as Json, json};
+use serde::{Serialize, Serializer, ser::SerializeMap};
+use serde_json::Value as Json;
+#[cfg(test)]
+use serde_json::json;
 
 use crate::db::tables::table;
 use crate::db::{classify, open_wal_connection};
@@ -56,6 +59,7 @@ pub struct Unreadable(pub String);
 
 // ---- RowOp ⇄ JSON ----
 
+#[cfg(test)]
 fn value_to_json(value: &Value) -> Json {
     match value {
         Value::Null => json!({"t": "n"}),
@@ -96,6 +100,7 @@ fn value_from_json(json: &Json) -> Result<Value, Unreadable> {
     }
 }
 
+#[cfg(test)]
 fn row_to_json(row: &Option<Row>) -> Json {
     match row {
         None => Json::Null,
@@ -116,19 +121,78 @@ fn row_from_json(json: &Json) -> Result<Option<Row>, Unreadable> {
 }
 
 /// `RowOp` の列を、`inverse_json` の文字列にする。
+/// `serde_json::Value` の木を作らず、直接書き出す（件数が多いとき、木の確保が支配的だった）。
+/// 出力は木を経由した書き方と同じ（オブジェクトのキーは辞書順: after, before, key, table / t, v）。
 pub fn ops_to_json(ops: &[RowOp]) -> String {
-    let array: Vec<Json> = ops
-        .iter()
-        .map(|op| {
-            json!({
-                "table": op.table,
-                "key": op.key.iter().map(value_to_json).collect::<Vec<_>>(),
-                "before": row_to_json(&op.before),
-                "after": row_to_json(&op.after),
-            })
-        })
-        .collect();
-    Json::Array(array).to_string()
+    serde_json::to_string(&OpsOut(ops)).unwrap_or_else(|_| "[]".to_owned())
+}
+
+struct OpsOut<'a>(&'a [RowOp]);
+struct OpOut<'a>(&'a RowOp);
+struct RowOut<'a>(&'a Option<Row>);
+struct ValuesOut<'a>(&'a [Value]);
+struct ValueOut<'a>(&'a Value);
+
+impl Serialize for OpsOut<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.iter().map(OpOut))
+    }
+}
+
+impl Serialize for OpOut<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(4))?;
+        map.serialize_entry("after", &RowOut(&self.0.after))?;
+        map.serialize_entry("before", &RowOut(&self.0.before))?;
+        map.serialize_entry("key", &ValuesOut(&self.0.key))?;
+        map.serialize_entry("table", self.0.table)?;
+        map.end()
+    }
+}
+
+impl Serialize for RowOut<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.0 {
+            None => serializer.serialize_none(),
+            Some(values) => ValuesOut(values).serialize(serializer),
+        }
+    }
+}
+
+impl Serialize for ValuesOut<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.iter().map(ValueOut))
+    }
+}
+
+impl Serialize for ValueOut<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.0 {
+            Value::Null => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("t", "n")?;
+                map.end()
+            }
+            Value::Integer(i) => typed(serializer, "i", i),
+            Value::Real(r) => typed(serializer, "r", r),
+            Value::Text(s) => typed(serializer, "s", s),
+            Value::Blob(bytes) => {
+                let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+                typed(serializer, "b", &hex)
+            }
+        }
+    }
+}
+
+fn typed<S: Serializer, T: Serialize + ?Sized>(
+    serializer: S,
+    kind: &str,
+    value: &T,
+) -> Result<S::Ok, S::Error> {
+    let mut map = serializer.serialize_map(Some(2))?;
+    map.serialize_entry("t", kind)?;
+    map.serialize_entry("v", value)?;
+    map.end()
 }
 
 /// `inverse_json` を `RowOp` の列に戻す。読めなければ `Unreadable`。
@@ -384,6 +448,56 @@ impl Journal {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    /// 木を経由した書き方（旧実装）。出力が同じであることの基準。
+    fn ops_to_json_via_tree(ops: &[RowOp]) -> String {
+        let array: Vec<Json> = ops
+            .iter()
+            .map(|op| {
+                json!({
+                    "table": op.table,
+                    "key": op.key.iter().map(value_to_json).collect::<Vec<_>>(),
+                    "before": row_to_json(&op.before),
+                    "after": row_to_json(&op.after),
+                })
+            })
+            .collect();
+        Json::Array(array).to_string()
+    }
+
+    #[test]
+    fn ops_to_json_is_byte_identical_to_the_tree_form() {
+        let row: Row = vec![
+            Value::Null,
+            Value::Integer(-7),
+            Value::Real(1.5),
+            Value::Real(f64::NAN),
+            Value::Text("a\"b\\c\n日本語".to_owned()),
+            Value::Blob(vec![0, 15, 255]),
+        ];
+        let ops = vec![
+            RowOp {
+                table: "annotations",
+                key: vec![Value::Text("n1".to_owned())],
+                before: None,
+                after: Some(row.clone()),
+            },
+            RowOp {
+                table: "annotations",
+                key: vec![Value::Text("n1".to_owned())],
+                before: Some(row.clone()),
+                after: Some(row),
+            },
+            RowOp {
+                table: "labels",
+                key: vec![Value::Integer(1), Value::Null],
+                before: Some(vec![]),
+                after: None,
+            },
+        ];
+        assert_eq!(ops_to_json(&ops), ops_to_json_via_tree(&ops));
+        assert_eq!(ops_to_json(&[]), "[]");
+    }
 
     fn temp_path(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(

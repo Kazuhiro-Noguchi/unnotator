@@ -140,6 +140,10 @@ describe("コマンド登録簿", () => {
       "command.failed",
       "command.failed",
     ]);
+    // 失敗の理由が、通知にも、問題の詳細にも出る
+    expect(String(notify.mock.calls[0]?.[1])).toContain("boom");
+    expect(String(notify.mock.calls[1]?.[1])).toContain("async boom");
+    expect(problems.map((p) => p.detail)).toEqual(["boom", "async boom"]);
   });
 
   it("構文エラーの enablement は偽として扱い、when.syntax を報告する", async () => {

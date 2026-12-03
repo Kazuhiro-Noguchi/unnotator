@@ -123,7 +123,7 @@ export function createCommandRegistry({ ctx, report, notify }: RegistryDeps) {
           message: `コマンドの実行に失敗した: ${id}`,
           detail,
         });
-        notify("error", format(t("commands.failed"), { id }), {
+        notify("error", `${format(t("commands.failed"), { id })}\n${detail}`, {
           source: spec.source,
         });
         return { ok: false, reason: "failed" };

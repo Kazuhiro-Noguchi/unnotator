@@ -8,8 +8,8 @@ export type TransferLogFields = Readonly<Record<string, TransferLogValue>>;
 
 /** `event`: 何が起きたか（短い英語の識別子）。`fields`: 上の値だけ。 */
 export type TransferDebugLog = (
-	event: string,
-	fields: TransferLogFields,
+  event: string,
+  fields: TransferLogFields,
 ) => void;
 
 /** 何も出さない（既定の注入先にも使う）。 */
@@ -17,6 +17,6 @@ export const noTransferLog: TransferDebugLog = () => {};
 
 /** 開発時だけ `console.debug` へ。製品のビルドでは何もしない。 */
 export const consoleTransferLog: TransferDebugLog = (event, fields) => {
-	if (!import.meta.env.DEV) return;
-	console.debug("[transfer]", event, fields);
+  if (!import.meta.env.DEV) return;
+  console.debug("[transfer]", event, fields);
 };

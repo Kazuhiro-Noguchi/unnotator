@@ -65,7 +65,9 @@ export function createContributesSync(deps: ContributesSyncDeps) {
         if (local !== id) await host.trigger(`onCommand:${local}`);
         const run = targets.commands.get(id)?.run;
         if (run === undefined || run === lazy)
-          throw new Error(`command is not provided: ${id}`);
+          throw new Error(
+            `command is not provided: ${id} (the extension did not register a handler; declare "onCommand:${local}" in activationEvents and call commands.registerCommand("${local}", …) in activate)`,
+          );
         return await run(args);
       };
       targets.commands.provide(id, lazy);

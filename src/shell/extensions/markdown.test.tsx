@@ -39,4 +39,26 @@ describe("Markdown（拡張機能の詳細の説明）", () => {
   it("空は何も出さない", () => {
     expect(parseMarkdown("")).toEqual([]);
   });
+
+  it("インデントした行は、入れ子の箇条書き（番号つきを含む）になる", () => {
+    const root = html("- a\n  - a1\n  - a2\n- b\n  1. one\n  2. two\n\n本文");
+    const top = root.querySelector("ul");
+    expect(top?.children).toHaveLength(2);
+    const inner = top?.children[0]?.querySelector("ul");
+    expect(
+      [...(inner?.querySelectorAll("li") ?? [])].map((l) => l.textContent),
+    ).toEqual(["a1", "a2"]);
+    const ordered = top?.children[1]?.querySelector("ol");
+    expect(
+      [...(ordered?.querySelectorAll("li") ?? [])].map((l) => l.textContent),
+    ).toEqual(["one", "two"]);
+    expect(root.querySelector("p")?.textContent).toBe("本文");
+  });
+
+  it("空行をはさんでも、インデントした行は同じ項目の下になる", () => {
+    const root = html("- a\n\n  続き\n- b");
+    const items = root.querySelectorAll("ul > li");
+    expect(items).toHaveLength(2);
+    expect(items[0]?.querySelector("p")?.textContent).toBe("続き");
+  });
 });

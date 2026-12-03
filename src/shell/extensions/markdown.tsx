@@ -9,10 +9,16 @@ export type Inline =
   | { kind: "em"; children: Inline[] }
   | { kind: "link"; href: string; children: Inline[] };
 
+/** 箇条書きの 1 項目。`sub` は、インデントした下の階層（入れ子の箇条書き・続きの段落）。 */
+export interface ListItem {
+  children: Inline[];
+  sub: Block[];
+}
+
 export type Block =
   | { kind: "heading"; level: 1 | 2 | 3; children: Inline[] }
   | { kind: "paragraph"; children: Inline[] }
-  | { kind: "list"; ordered: boolean; items: Inline[][] }
+  | { kind: "list"; ordered: boolean; items: ListItem[] }
   | { kind: "quote"; children: Inline[] }
   | { kind: "code"; text: string }
   | { kind: "rule" };
@@ -64,6 +70,17 @@ export function parseInline(source: string, depth = 0): Inline[] {
   return out;
 }
 
+/** 行の先頭の、共通の空白を取り除く。 */
+function dedent(lines: string[]): string[] {
+  const indents = lines
+    .filter((l) => l.trim() !== "")
+    .map((l) => (/^\s*/.exec(l) as RegExpExecArray)[0].length);
+  const n = indents.length === 0 ? 0 : Math.min(...indents);
+  return lines.map((l) =>
+    l.slice(Math.min(n, (/^\s*/.exec(l) as RegExpExecArray)[0].length)),
+  );
+}
+
 export function parseMarkdown(source: string): Block[] {
   const lines = source.replace(/\r\n?/g, "\n").split("\n");
   const blocks: Block[] = [];
@@ -105,12 +122,34 @@ export function parseMarkdown(source: string): Block[] {
     const list = /^([-*+]|\d+\.)\s+/.exec(line);
     if (list) {
       const ordered = /\d/.test(list[1] as string);
-      const items: Inline[][] = [];
+      const items: ListItem[] = [];
       while (i < lines.length) {
         const m = /^([-*+]|\d+\.)\s+(.*)$/.exec(lines[i] as string);
         if (!m || /\d/.test(m[1] as string) !== ordered) break;
-        items.push(parseInline(m[2] as string));
         i++;
+        // 次の項目までの、インデントした行（空行をはさんでもよい）は、この項目の下の階層
+        const sub: string[] = [];
+        while (i < lines.length) {
+          const next = lines[i] as string;
+          if (/^\s+\S/.test(next)) {
+            sub.push(next);
+            i++;
+            continue;
+          }
+          if (next.trim() !== "") break;
+          let j = i;
+          while (j < lines.length && (lines[j] as string).trim() === "") j++;
+          if (j < lines.length && /^\s+\S/.test(lines[j] as string)) {
+            sub.push("");
+            i = j;
+            continue;
+          }
+          break;
+        }
+        items.push({
+          children: parseInline(m[2] as string),
+          sub: sub.length === 0 ? [] : parseMarkdown(dedent(sub).join("\n")),
+        });
       }
       blocks.push({ kind: "list", ordered, items });
       continue;
@@ -175,57 +214,64 @@ function InlineView(props: { items: Inline[] }): JSX.Element {
   );
 }
 
+function BlocksView(props: { blocks: Block[] }): JSX.Element {
+  return (
+    <For each={props.blocks}>
+      {(block) => {
+        switch (block.kind) {
+          case "heading": {
+            const body = <InlineView items={block.children} />;
+            return block.level === 1 ? (
+              <h4>{body}</h4>
+            ) : block.level === 2 ? (
+              <h5>{body}</h5>
+            ) : (
+              <h6>{body}</h6>
+            );
+          }
+          case "paragraph":
+            return (
+              <p>
+                <InlineView items={block.children} />
+              </p>
+            );
+          case "list": {
+            const items = (
+              <For each={block.items}>
+                {(item) => (
+                  <li>
+                    <InlineView items={item.children} />
+                    <BlocksView blocks={item.sub} />
+                  </li>
+                )}
+              </For>
+            );
+            return block.ordered ? <ol>{items}</ol> : <ul>{items}</ul>;
+          }
+          case "quote":
+            return (
+              <blockquote>
+                <InlineView items={block.children} />
+              </blockquote>
+            );
+          case "code":
+            return (
+              <pre>
+                <code>{block.text}</code>
+              </pre>
+            );
+          case "rule":
+            return <hr />;
+        }
+      }}
+    </For>
+  );
+}
+
 export function Markdown(props: { source: string }): JSX.Element {
   return (
     <div class="markdown">
-      <For each={parseMarkdown(props.source)}>
-        {(block) => {
-          switch (block.kind) {
-            case "heading": {
-              const body = <InlineView items={block.children} />;
-              return block.level === 1 ? (
-                <h4>{body}</h4>
-              ) : block.level === 2 ? (
-                <h5>{body}</h5>
-              ) : (
-                <h6>{body}</h6>
-              );
-            }
-            case "paragraph":
-              return (
-                <p>
-                  <InlineView items={block.children} />
-                </p>
-              );
-            case "list": {
-              const items = (
-                <For each={block.items}>
-                  {(item) => (
-                    <li>
-                      <InlineView items={item} />
-                    </li>
-                  )}
-                </For>
-              );
-              return block.ordered ? <ol>{items}</ol> : <ul>{items}</ul>;
-            }
-            case "quote":
-              return (
-                <blockquote>
-                  <InlineView items={block.children} />
-                </blockquote>
-              );
-            case "code":
-              return (
-                <pre>
-                  <code>{block.text}</code>
-                </pre>
-              );
-            case "rule":
-              return <hr />;
-          }
-        }}
-      </For>
+      <BlocksView blocks={parseMarkdown(props.source)} />
     </div>
   );
 }

@@ -1,5 +1,6 @@
 // シェルの部品が共有する、アプリに 1 つの登録簿・ストア。
 import { createSignal } from "solid-js";
+import { createBackstageRegistry } from "./backstage/registry";
 import { createCommandRegistry } from "./commands/registry";
 import { detectPlatform } from "./keys/chord";
 import { createKeymap } from "./keys/keymap";
@@ -40,6 +41,7 @@ export const commands = createCommandRegistry({
   notify,
 });
 export const views = createViewRegistry(ctx, reportProblem);
+export const backstage = createBackstageRegistry(ctx, reportProblem);
 export const layout = createLayoutStore({
   initial: defaultLayout(),
   ctx,

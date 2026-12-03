@@ -760,6 +760,33 @@ fieldset.ribbon-group {
   gap: 16px;
 }
 
+.backstage-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.backstage-tab[aria-selected="true"] {
+  background: var(--state-selected, var(--state-hover));
+  font-weight: 600;
+}
+
+.backstage-reason {
+  margin: 0 8px 4px;
+  color: var(--color-fg-muted);
+  font-size: 0.9em;
+}
+
+.backstage-body {
+  min-width: 0;
+}
+
+.backstage-home {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  gap: 16px;
+}
+
 .backstage-list,
 .backstage-recent {
   display: flex;

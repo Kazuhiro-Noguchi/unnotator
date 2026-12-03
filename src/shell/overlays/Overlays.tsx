@@ -23,7 +23,7 @@ import { Dialog } from "./Dialog";
 
 const Palette = lazy(() => import("./Palette"));
 const SettingsPage = lazy(() => import("./SettingsPage"));
-const Backstage = lazy(() => import("./Backstage"));
+const Backstage = lazy(() => import("../backstage/Backstage"));
 const SchemaDialog = lazy(() => import("./SchemaDialog"));
 
 function FolderDialog() {

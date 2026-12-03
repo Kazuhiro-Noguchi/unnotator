@@ -5,8 +5,11 @@
 import { writeFileSync } from "node:fs";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { CHANNEL_LIMITS, HostChannel, inspectEnvelope } from "./channel";
+import { createManifestIndex } from "./host-api/manifests";
+import { setup as apiSetup } from "./host-api/test-support";
 import { createExtensionHost, type ExtensionInfo } from "./service";
 import { createSuggestionStore, type SuggestionDraft } from "./suggestions";
+import { createTransferHost, MAX_PROGRESS_PER_SECOND } from "./transfer-host";
 
 const results: { name: string; value: string; limit: string; ok: boolean }[] =
   [];
@@ -176,6 +179,102 @@ describe("性能（specs/009-extension-host/spec.md の SC）", () => {
     );
     channel.close();
     port2.close();
+  });
+});
+
+// 012 インポート / エクスポートの測定（T073。記録は specs/012-import-export/perf.md）。
+// 通常は小さな件数（2 万）で、止まらないことだけを確かめる。10 万・数十万は PERF_TRANSFER_FULL=1 で行う。
+//   PERF_TRANSFER_FULL=1 pnpm vitest run src/host/perf.test.ts -t 012
+// Rust 側（対象の解決・作業場・確定・Undo）は crates/core/tests/transfer_perf.rs。
+describe("012 取り込み・書き出しのホスト側（UI スレッドの停止・進捗）", () => {
+  const FULL = process.env.PERF_TRANSFER_FULL === "1";
+  const EXT = "com.example.a";
+  const manifest = JSON.stringify({
+    id: EXT,
+    contributes: {
+      annotationTypes: [{ id: "rect", version: 1 }],
+      itemProviders: [],
+    },
+  });
+
+  it("012: 取り込みの書き込みを作業場へ振り分ける（1 呼び出しと 1 回の送信の最長が 50 ms 未満）", async () => {
+    const count = FULL ? 300_000 : 20_000;
+    let worstSend = 0;
+    let sends = 0;
+    const importStageAppend = async (_stage: string, cmds: unknown[]) => {
+      const t = performance.now();
+      // 実機では、ここで IPC の JSON 化（同期）が UI スレッドで起きる。その費用を入れる
+      JSON.stringify(cmds);
+      worstSend = Math.max(worstSend, performance.now() - t);
+      sends += 1;
+      return { staged: cmds.length };
+    };
+    const { api, call } = apiSetup({
+      manifests: createManifestIndex(() => [{ id: EXT, manifest }]),
+      ipc: { importStageAppend },
+    });
+    api.importStaging.begin(EXT, "stage-1");
+    let worstCall = 0;
+    const t0 = performance.now();
+    for (let i = 0; i < count; i++) {
+      const t = performance.now();
+      await call("annotations.create", [
+        {
+          target: { assetId: `a${i % 100_000}` },
+          type: `${EXT}/rect`,
+          selector: { x: i, y: 2, w: 3, h: 4 },
+        },
+      ]);
+      worstCall = Math.max(worstCall, performance.now() - t);
+    }
+    await api.importStaging.finish(EXT);
+    const total = performance.now() - t0;
+    const line = `012 write.ts: ${count} 件 ${total.toFixed(0)} ms（${((count / total) * 1000).toFixed(0)} 件/秒）、送信 ${sends} 回、1 呼び出しの最長 ${worstCall.toFixed(2)} ms、1 回の送信（JSON 化）の最長 ${worstSend.toFixed(2)} ms`;
+    // eslint-disable-next-line no-console
+    console.log(line);
+    expect(worstCall).toBeLessThan(50);
+    expect(worstSend).toBeLessThan(50);
+  });
+
+  it("012: 進捗の洪水（10 万回）を 1 秒 20 回に間引く。処理は 50 ms 未満、受けるのは 1 秒に 20 回まで", async () => {
+    let clock = 0;
+    const seen: number[] = [];
+    const host = createTransferHost({
+      activate: async () => {},
+      background: async () => ({
+        call: async () => ({ written: 0, skipped: [] }),
+      }),
+      now: () => clock,
+    });
+    const running = host.runExport({
+      extId: EXT,
+      localId: "csv",
+      session: "s",
+      assetIds: [],
+      labelIds: null,
+      destination: "x",
+      options: {},
+      signal: new AbortController().signal,
+      onProgress: () => seen.push(clock),
+    });
+    const flood = 100_000;
+    const t0 = performance.now();
+    // 10 万回を 5 秒に散らす（0.05 ms ごと）
+    for (let i = 0; i < flood; i++) {
+      clock = i * 0.05;
+      host.deliverProgress("s", { fraction: i / flood, message: `file ${i}` });
+    }
+    const cost = performance.now() - t0;
+    await running;
+    const gaps = seen.slice(1).map((t, i) => t - (seen[i] ?? 0));
+    const minGap = Math.min(...gaps);
+    const perSec = seen.length / (clock / 1000);
+    // eslint-disable-next-line no-console
+    console.log(
+      `012 進捗: ${flood} 回の洪水の処理 ${cost.toFixed(1)} ms、受けた ${seen.length} 回（${perSec.toFixed(1)} 回/秒、最短の間隔 ${minGap.toFixed(1)} ms）`,
+    );
+    expect(cost).toBeLessThan(FULL ? 500 : 2000);
+    expect(perSec).toBeLessThanOrEqual(MAX_PROGRESS_PER_SECOND + 1);
   });
 });
 

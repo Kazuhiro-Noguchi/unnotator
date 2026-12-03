@@ -14,8 +14,9 @@ use tauri::{AppHandle, Manager};
 use unnotator_core::assets::scan::ScanScope;
 use unnotator_core::assets::{AssetFilter, Page};
 use unnotator_extensions::manifest::Manifest;
-use unnotator_extensions::registry::{Origin, RawExtension, Registry, RegistryInput};
+use unnotator_extensions::registry::{Origin, PorterKind, RawExtension, Registry, RegistryInput};
 use unnotator_extensions::state::ExtensionsState;
+use unnotator_extensions::transfer::{ExportForm, ExportStage};
 
 use crate::asset_commands::{list, scan};
 use crate::project_commands::{Hooks, IpcError, ProjectState, open_project};
@@ -24,6 +25,7 @@ use crate::unno_protocol::ServeState;
 const ENV: &str = "UNNOTATOR_SELFTEST";
 const SCRIPT: &str = include_str!("../selftest/unno.js");
 const MANIFEST: &str = include_str!("../selftest/manifest.json");
+const PORTER_MANIFEST: &str = include_str!("../selftest/porter-manifest.json");
 const MODULE: &str = include_str!("../selftest/index.js");
 const TONE: &[u8] = include_bytes!("../selftest/silence.wav");
 
@@ -47,6 +49,35 @@ fn pattern(len: usize, offset: usize) -> Vec<u8> {
 
 fn big_size() -> u64 {
     if cfg!(unix) { 1 << 30 } else { 256 << 20 }
+}
+
+/// 012: 書き出しの段階書き出し（一時の場所へ書き、出力先へ確定する）を、この OS のファイルシステムで 1 回通す。
+/// 確定後に出力先の中身が合い、一時の場所（`.unno-partial-`）が残らないことを返す。
+fn export_run(dir: &Path) -> Value {
+    let run = || -> Result<Value, String> {
+        let out = dir.join("export-out");
+        std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+        let dest = out.join("result.json");
+        let body = b"{\"selftest\":true}";
+        let mut stage =
+            ExportStage::begin(&dest, ExportForm::File, "selftest").map_err(|e| e.to_string())?;
+        stage
+            .write_file("result.json", body)
+            .map_err(|e| e.to_string())?;
+        stage.commit(false).map_err(|e| e.to_string())?;
+        let written = std::fs::read(&dest).map_err(|e| e.to_string())?;
+        let leftovers = std::fs::read_dir(&out)
+            .map_err(|e| e.to_string())?
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().contains(".unno-partial-"))
+            .count();
+        Ok(json!({
+            "ok": written == body && leftovers == 0,
+            "bytes": written.len(),
+            "leftovers": leftovers,
+        }))
+    };
+    run().unwrap_or_else(|error| json!({ "ok": false, "error": error }))
 }
 
 /// 診断用のファイル・拡張機能・プロジェクトを用意し、ページで実行する JS を返す。
@@ -82,7 +113,7 @@ fn prepare<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<(String, PathBuf), S
     // 登録簿（拡張機能の宣言が `Content-Type` を決める）
     let manifest: Value = serde_json::from_str(MANIFEST).map_err(|e| e.to_string())?;
     let manifest = Manifest::from_value(manifest)?;
-    let raw = RawExtension::new(ext_dir, Origin::Installed, manifest);
+    let raw = RawExtension::new(ext_dir.clone(), Origin::Installed, manifest);
     let state = ExtensionsState::default();
     let registry = Registry::build(RegistryInput {
         installed: &[raw],
@@ -90,6 +121,29 @@ fn prepare<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<(String, PathBuf), S
         app_api_version: unnotator_extensions::EXTENSION_API_VERSION,
     });
     serve.update(&registry, &state);
+    // 012: porter を宣言する試験用の拡張機能（上の拡張機能とは別。上は `engines` が合わず無効のまま、拡張機能のスクリプトを本体が拒む確認に使う）
+    let porter_raw = RawExtension::new(
+        ext_dir.clone(),
+        Origin::Installed,
+        Manifest::from_value(serde_json::from_str(PORTER_MANIFEST).map_err(|e| e.to_string())?)?,
+    );
+    let porter_registry = Registry::build(RegistryInput {
+        installed: &[porter_raw],
+        state: &state,
+        app_api_version: unnotator_extensions::EXTENSION_API_VERSION,
+    });
+    let porters: Vec<Value> = porter_registry
+        .porters("com.example.selftest-porter", "en")
+        .iter()
+        .map(|p| {
+            json!({
+                "kind": if p.kind == PorterKind::Export { "export" } else { "import" },
+                "id": p.id,
+                "title": p.title,
+                "output": p.output,
+            })
+        })
+        .collect();
 
     // プロジェクトを開いて走査する
     let project = app.state::<ProjectState>();
@@ -112,6 +166,13 @@ fn prepare<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<(String, PathBuf), S
         "toneId": id_of("tone.wav")?,
         "blobName": "selftest.bin",
         "extId": "com.example.selftest",
+        "porters": porters,
+        "registryProblems": porter_registry
+            .problems()
+            .iter()
+            .map(|p| format!("{} {}: {}", p.extension_id, p.pointer, p.message))
+            .collect::<Vec<_>>(),
+        "exportRun": export_run(&dir),
     });
     Ok((
         format!("window.__UNNO_SELFTEST__ = {config};\n{SCRIPT}"),

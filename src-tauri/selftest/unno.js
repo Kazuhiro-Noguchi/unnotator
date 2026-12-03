@@ -186,6 +186,27 @@
     };
   });
 
+  // 012: 試験用の porter の一覧が出る（Rust が登録簿から読んだもの）。書き出しの実行（段階書き出し）が、この OS で通る。
+  await step("porter-list", async () => {
+    const ids = cfg.porters.map((p) => `${p.kind}:${p.id}`).sort();
+    return { ok: ids.join(",") === "export:plain,import:json" && cfg.porters.every((p) => p.title && p.output === "file"), porters: ids, registryProblems: cfg.registryProblems };
+  });
+
+  await step("export-run-staged", async () => cfg.exportRun);
+
+  // 012: 書き出しの対象の解決・集計が IPC で通る（診断用のプロジェクトのアセット 3 件。アノテーションは無い）
+  await step("transfer-scope-ipc", async () => {
+    const invoke = window.__TAURI_INTERNALS__.invoke;
+    const scope = { assets: "all", labelIds: null };
+    const resolved = await invoke("transfer_resolve_scope", { scope });
+    const counts = await invoke("transfer_type_counts", { scope });
+    return {
+      ok: resolved.asset_ids.length === 3 && resolved.truncated === false && Array.isArray(counts) && counts.length === 0,
+      assets: resolved.asset_ids.length,
+      truncated: resolved.truncated,
+    };
+  });
+
   await window.__TAURI_INTERNALS__.invoke("report_selftest", { report: JSON.stringify({ results, userAgent: navigator.userAgent }) });
 })().catch(async (error) => {
   await window.__TAURI_INTERNALS__.invoke("report_selftest", {

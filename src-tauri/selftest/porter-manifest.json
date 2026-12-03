@@ -1,0 +1,30 @@
+{
+  "id": "com.example.selftest-porter",
+  "version": "1.0.0",
+  "engines": {
+    "unnotator": "^0.0.1"
+  },
+  "main": "dist/index.js",
+  "contributes": {
+    "exporters": [
+      {
+        "id": "plain",
+        "title": "selftest export",
+        "fileExtensions": [
+          ".json"
+        ],
+        "output": "file"
+      }
+    ],
+    "importers": [
+      {
+        "id": "json",
+        "title": "selftest import",
+        "fileExtensions": [
+          ".json"
+        ],
+        "output": "file"
+      }
+    ]
+  }
+}

@@ -140,6 +140,62 @@ pub struct MediaTraits {
     pub provider: Option<String>,
 }
 
+/// porter の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PorterKind {
+    Export,
+    Import,
+}
+
+/// マニフェストの `porter`（契約）の読み出し。契約の再定義ではなく、既定値を補った写し。
+#[derive(Debug, Clone, PartialEq)]
+pub struct PorterInfo {
+    pub kind: PorterKind,
+    /// 拡張機能の中の名前（`porter.id`）。
+    pub id: String,
+    pub title: String,
+    pub file_extensions: Vec<String>,
+    /// `file` または `folder`（既定は `file`）。
+    pub output: String,
+    pub annotation_types: Option<Vec<String>>,
+    pub includes_relations: bool,
+    pub includes_groups: bool,
+    pub options_schema: Option<Value>,
+}
+
+impl PorterInfo {
+    fn from_declaration(kind: PorterKind, value: &Value, title: impl Fn(&str) -> String) -> Self {
+        let strings = |v: &Value| -> Vec<String> {
+            v.as_array()
+                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                .unwrap_or_default()
+        };
+        let flag = |key: &str| value.get(key).and_then(Value::as_bool).unwrap_or(false);
+        Self {
+            kind,
+            id: value
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            title: title(value.get("title").and_then(Value::as_str).unwrap_or_default()),
+            file_extensions: strings(&value["fileExtensions"]),
+            output: match value.get("output").and_then(Value::as_str) {
+                Some("folder") => "folder",
+                _ => "file",
+            }
+            .to_owned(),
+            annotation_types: value
+                .get("annotationTypes")
+                .filter(|v| v.is_array())
+                .map(strings),
+            includes_relations: flag("includesRelations"),
+            includes_groups: flag("includesGroups"),
+            options_schema: value.get("optionsSchema").filter(|v| v.is_object()).cloned(),
+        }
+    }
+}
+
 /// 名前空間つきで引ける宣言。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Contribution {
@@ -324,6 +380,29 @@ impl Registry {
             }
         }
         rules
+    }
+
+    /// 有効な拡張機能の porter（`exporters` / `importers`）。書き出しが先、そのあとは完全な名前の昇順。
+    /// 無効・無い拡張機能は空。`title` は `%キー%` を `language` で解決した文字。
+    /// `annotation_types` は、参照を解決した完全な名前（省略 = `None` = すべて）。
+    pub fn porters(&self, extension_id: &str, language: &str) -> Vec<PorterInfo> {
+        let mut out = Vec::new();
+        for (kind, porter_kind) in [
+            (ContributionKind::Exporter, PorterKind::Export),
+            (ContributionKind::Importer, PorterKind::Import),
+        ] {
+            for c in self.contributions(kind) {
+                if c.extension_id != extension_id {
+                    continue;
+                }
+                out.push(PorterInfo::from_declaration(
+                    porter_kind,
+                    &c.value,
+                    |t| self.text(extension_id, t, language),
+                ));
+            }
+        }
+        out
     }
 
     /// 使える（有効な）拡張機能の ID と版。004 の `extensions.json` の確認に渡す。

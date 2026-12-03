@@ -930,6 +930,46 @@ pub struct ExtensionEntryDto {
     pub changelog: Option<String>,
     /// 宣言した権限と、その強さ（一覧の 1 回の呼び出しで足りるようにする）。
     pub declared_permissions: Vec<PermissionInfoDto>,
+    /// マニフェストの `exporters` / `importers`（契約の `porter` の写し。有効なときだけ）。
+    pub porters: Vec<PorterDto>,
+}
+
+/// マニフェストの `porter` の写し（012）。`title` は解決済みの文字、`annotation_types` は完全な名前。
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct PorterDto {
+    /// `export` / `import`
+    pub kind: String,
+    pub id: String,
+    pub title: String,
+    pub file_extensions: Vec<String>,
+    /// `file` / `folder`
+    pub output: String,
+    pub annotation_types: Option<Vec<String>>,
+    pub includes_relations: bool,
+    pub includes_groups: bool,
+    /// 設定フォームの JSON Schema（JSON のテキスト。`ProblemDto.detail` と同じ扱い。無ければ `None`）。
+    pub options_schema: Option<String>,
+}
+
+impl From<unnotator_extensions::registry::PorterInfo> for PorterDto {
+    fn from(p: unnotator_extensions::registry::PorterInfo) -> Self {
+        use unnotator_extensions::registry::PorterKind;
+        Self {
+            kind: match p.kind {
+                PorterKind::Export => "export",
+                PorterKind::Import => "import",
+            }
+            .to_owned(),
+            id: p.id,
+            title: p.title,
+            file_extensions: p.file_extensions,
+            output: p.output,
+            annotation_types: p.annotation_types,
+            includes_relations: p.includes_relations,
+            includes_groups: p.includes_groups,
+            options_schema: p.options_schema.map(|v| v.to_string()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -999,6 +1039,11 @@ fn entry_dto(registry: &Registry, e: &ExtensionEntry, language: &str) -> Extensi
             .permissions
             .iter()
             .map(|p| permission_info(p))
+            .collect(),
+        porters: registry
+            .porters(&e.id, language)
+            .into_iter()
+            .map(PorterDto::from)
             .collect(),
     }
 }

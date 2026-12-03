@@ -39,6 +39,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
         .commands(collect_commands![
             commands::app_info,
             commands::report_ready,
+            commands::report_frontend_error,
             selftest::report_selftest,
             extension_commands::extension_install,
             extension_commands::extension_inspect,
@@ -180,6 +181,12 @@ pub fn run() {
             .with(fmt)
             .with(app_log::AppLogLayer)
             .init();
+    }
+
+    // 画面が起動しないときに、ログに警告を出す（計測モードは、最初の描画で終了するので不要）。
+    let measuring = std::env::var(commands::MEASURE_STARTUP_ENV).ok();
+    if !commands::is_measure_startup(measuring.as_deref()) {
+        commands::watch_frontend_ready();
     }
 
     let builder = ipc_builder();

@@ -564,5 +564,20 @@
   "transfer.confirm.leave": "Cancel the running export or import and close? An import leaves nothing behind.",
   "transfer.confirm.saveDuringExport": "An export is running. Save now? The export continues.",
   "transfer.status.importing": "Importing",
-  "transfer.status.editBlocked": "You cannot edit until the import finishes."
+  "transfer.status.editBlocked": "You cannot edit until the import finishes.",
+  "transfer.options.title": "Format settings",
+  "transfer.options.required": "Required",
+  "transfer.options.unsupported": "This format's settings cannot be shown in this version (items: {items}).",
+  "transfer.options.partialReset": "Some previous values were reset to their defaults.",
+  "transfer.options.error.required": "Enter a value.",
+  "transfer.options.error.type": "The value is not in the right form.",
+  "transfer.options.error.min": "Use {limit} or more.",
+  "transfer.options.error.max": "Use {limit} or less.",
+  "transfer.options.error.minLength": "Use at least {limit} characters.",
+  "transfer.options.error.maxLength": "Use at most {limit} characters.",
+  "transfer.options.error.pattern": "The value does not match the required format.",
+  "transfer.options.error.enum": "Choose one of the options.",
+  "transfer.options.choose": "Choose…",
+  "transfer.reason.optionsInvalid": "The format settings have errors.",
+  "transfer.reason.optionsUnsupported": "The settings of this format are not supported in this version."
 }

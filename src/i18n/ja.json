@@ -564,5 +564,20 @@
   "transfer.confirm.leave": "実行中の書き出し・取り込みを中止して、閉じますか？ 取り込みは、何も残りません。",
   "transfer.confirm.saveDuringExport": "書き出しの実行中です。いま保存しますか？ 書き出しは続きます。",
   "transfer.status.importing": "取り込み中",
-  "transfer.status.editBlocked": "取り込みが終わるまで編集できません。"
+  "transfer.status.editBlocked": "取り込みが終わるまで編集できません。",
+  "transfer.options.title": "形式の設定",
+  "transfer.options.required": "必須",
+  "transfer.options.unsupported": "この形式の設定は、この版では表示できません（項目: {items}）。",
+  "transfer.options.partialReset": "前回の値の一部を既定値に戻しました。",
+  "transfer.options.error.required": "入力してください。",
+  "transfer.options.error.type": "値の形が正しくありません。",
+  "transfer.options.error.min": "{limit} 以上にしてください。",
+  "transfer.options.error.max": "{limit} 以下にしてください。",
+  "transfer.options.error.minLength": "{limit} 文字以上にしてください。",
+  "transfer.options.error.maxLength": "{limit} 文字以下にしてください。",
+  "transfer.options.error.pattern": "決められた形式に合っていません。",
+  "transfer.options.error.enum": "選択肢の中から選んでください。",
+  "transfer.options.choose": "選んでください",
+  "transfer.reason.optionsInvalid": "形式の設定に誤りがあります。",
+  "transfer.reason.optionsUnsupported": "この形式の設定は、この版では扱えません。"
 }

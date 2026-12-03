@@ -12,6 +12,7 @@ import {
 import { provideExportPage, provideImportPage } from "./shell/backstage";
 import { explorer } from "./shell/explorer/instance";
 import type { ExtensionsPort } from "./shell/extensions/port";
+import { settingsPort } from "./shell/ipc-port";
 import { askConfirm } from "./shell/overlays/confirm";
 import { reportProblem } from "./shell/problems";
 import { projectData } from "./shell/project-data/instance";
@@ -23,6 +24,7 @@ import { createTransferPort } from "./shell/transfer/port";
 import { createPorterList } from "./shell/transfer/porters";
 import { type ReportContext, reportRun } from "./shell/transfer/report";
 import { createTransferRunner, type RunReport } from "./shell/transfer/runner";
+import { createSavedOptions } from "./shell/transfer/saved-options";
 import { dialogFolderPicker } from "./shell/ui-state";
 
 const transferPort = createTransferPort();
@@ -68,6 +70,10 @@ export function installTransferUi(options: {
   port.onPermissionsChanged(refresh);
 
   const runner = transferRunner;
+  const savedOptions = createSavedOptions({
+    settings: settingsPort,
+    notify: (level, text) => notify(level, text, { source: "core" }),
+  });
 
   // 取り込み中は、編集・保存・切り替えを止める（`transferRunning`）。理由はステータスバーに出す。
   bindTransferLock({
@@ -149,6 +155,7 @@ export function installTransferUi(options: {
         return dialogFolderPicker.pick({ title });
       }
     },
+    savedOptions,
     openExtensions: options.openExtensions,
     onReport,
   });
@@ -166,6 +173,7 @@ export function installTransferUi(options: {
         .filter((label) => !label.hidden)
         .map((label) => ({ id: label.id, name: label.name })),
     pickLocation,
+    savedOptions,
     confirm: (message) =>
       askConfirm({
         extId: "core",

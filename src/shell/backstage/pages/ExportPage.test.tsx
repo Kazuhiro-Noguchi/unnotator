@@ -388,3 +388,91 @@ describe("結果の表示", () => {
     expect(result?.className).toContain("failed");
   });
 });
+
+describe("形式ごとの設定（US3。FR-016〜FR-018）", () => {
+  const withSchema = (schema: Record<string, unknown>): PorterEntry => ({
+    ...csv,
+    optionsSchema: schema,
+  });
+  const schema = {
+    type: "object",
+    properties: {
+      pretty: { type: "boolean", default: true },
+      depth: { type: "integer", minimum: 1, maximum: 3, default: 2 },
+    },
+  };
+
+  it("optionsSchema が無い形式は、欄を出さない", () => {
+    setup([csv]);
+    all(".transfer-porter")[0]?.click();
+    expect(q(".options-form")).toBeNull();
+  });
+
+  it("あれば、既定値入りのフォームを出し、実行で、検査を通した値を渡す", async () => {
+    const t = setup([withSchema(schema)]);
+    all(".transfer-porter")[0]?.click();
+    expect(all(".options-field")).toHaveLength(2);
+    type(location() as HTMLInputElement, "/out/a.csv");
+    run()?.click();
+    await tick();
+    expect(t.startExport.mock.calls[0]?.[0].options).toEqual({
+      pretty: true,
+      depth: 2,
+    });
+  });
+
+  it("誤りがあれば実行できない。理由を出し、直すと実行できる", async () => {
+    const t = setup([withSchema(schema)]);
+    all(".transfer-porter")[0]?.click();
+    type(location() as HTMLInputElement, "/out/a.csv");
+    const depth = q<HTMLInputElement>('.options-field[data-key="depth"] input');
+    type(depth as HTMLInputElement, "9");
+    expect(run()?.disabled).toBe(true);
+    expect(q(".transfer-run-reason")?.textContent).toContain("設定に誤り");
+    run()?.click();
+    await tick();
+    expect(t.startExport).not.toHaveBeenCalled();
+    type(depth as HTMLInputElement, "3");
+    expect(run()?.disabled).toBe(false);
+    run()?.click();
+    await tick();
+    expect(t.startExport.mock.calls[0]?.[0].options).toMatchObject({
+      depth: 3,
+    });
+  });
+
+  it("描けない形式は、項目名つきの案内を出し、実行できない（アプリは止まらない）", async () => {
+    const t = setup([
+      withSchema({ type: "object", properties: { mode: { oneOf: [] } } }),
+    ]);
+    all(".transfer-porter")[0]?.click();
+    type(location() as HTMLInputElement, "/out/a.csv");
+    expect(q(".options-unsupported")?.textContent).toContain("mode");
+    expect(run()?.disabled).toBe(true);
+    run()?.click();
+    await tick();
+    expect(t.startExport).not.toHaveBeenCalled();
+  });
+
+  it("前回の値を初期値に入れ、実行すると覚える", async () => {
+    const savedOptions = {
+      load: vi.fn(async () => ({ pretty: false, depth: 3 })),
+      save: vi.fn(async () => {}),
+    };
+    const t = setup([withSchema(schema)], { savedOptions });
+    all(".transfer-porter")[0]?.click();
+    await tick();
+    expect(savedOptions.load).toHaveBeenCalledWith(csv.key, expect.any(Array));
+    type(location() as HTMLInputElement, "/out/a.csv");
+    run()?.click();
+    await tick();
+    expect(t.startExport.mock.calls[0]?.[0].options).toEqual({
+      pretty: false,
+      depth: 3,
+    });
+    expect(savedOptions.save).toHaveBeenCalledWith(csv.key, {
+      pretty: false,
+      depth: 3,
+    });
+  });
+});

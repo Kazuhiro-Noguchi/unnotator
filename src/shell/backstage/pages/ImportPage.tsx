@@ -4,9 +4,12 @@ import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { format } from "../../../i18n";
 import { useT } from "../../solid";
 import type { PickLocation } from "../../transfer/common-options";
+import OptionsForm from "../../transfer/options-form/OptionsForm";
+import { createOptionsState } from "../../transfer/options-form/options-state";
 import type { PorterEntry, PorterList } from "../../transfer/porters";
 import { type ReportContext, summarizeReport } from "../../transfer/report";
 import type { RunReport, TransferRunner } from "../../transfer/runner";
+import type { SavedOptions } from "../../transfer/saved-options";
 
 export interface ImportPageDeps {
   porters: Pick<PorterList, "entries" | "subscribe">;
@@ -16,6 +19,8 @@ export interface ImportPageDeps {
   >;
   /** 入力元を選ぶ（OS のダイアログ。ファイルは拡張子の候補つき）。 */
   pickLocation: PickLocation;
+  /** 形式ごとの前回の設定値（`ui.porterOptions`）。無ければ、覚えない。 */
+  savedOptions?: Pick<SavedOptions, "load" | "save"> | undefined;
   /** サイドバーの拡張機能を開く（形式が 0 件のときの導線）。 */
   openExtensions(): void;
   /** 結果を、通知・「問題」・「出力」へ出す。 */
@@ -51,10 +56,11 @@ export default function ImportPage(props: { deps: ImportPageDeps }) {
     context: ReportContext;
   } | null>(null);
 
+  const options = createOptionsState(selected, deps.savedOptions);
   const problem = createMemo(() => {
     if (active()) return "transfer.reason.running" as const;
     if (location().trim() === "") return "transfer.reason.noSource" as const;
-    return null;
+    return options.problem();
   });
   const reasonText = () => {
     const key = problem();
@@ -81,6 +87,10 @@ export default function ImportPage(props: { deps: ImportPageDeps }) {
   async function execute(): Promise<void> {
     const porter = selected();
     if (porter === undefined || problem() !== null) return;
+    await options.ready();
+    // 実行の直前にも、同じ検査を通す。通った値だけを拡張機能へ渡す。
+    const checked = options.commit();
+    if (!checked.ok) return;
     const context: ReportContext = {
       kind: "import",
       porterTitle: porter.title,
@@ -97,7 +107,7 @@ export default function ImportPage(props: { deps: ImportPageDeps }) {
           input: porter.output,
         },
         location: location().trim(),
-        options: {},
+        options: checked.value,
       });
     } catch (error) {
       // 同時に 1 つ（busy）は、ボタンが無効なので、競合したときだけ。何もしない。
@@ -205,6 +215,15 @@ export default function ImportPage(props: { deps: ImportPageDeps }) {
                   </p>
                 </Show>
               </div>
+              <Show when={porter.optionsSchema !== null}>
+                <h4>{t("transfer.options.title")}</h4>
+                <OptionsForm
+                  schema={porter.optionsSchema ?? {}}
+                  value={options.value()}
+                  onChange={options.setValue}
+                  disabled={active()}
+                />
+              </Show>
               <Show when={active()}>
                 <div class="transfer-progress" role="status">
                   <Show

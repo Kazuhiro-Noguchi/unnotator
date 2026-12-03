@@ -332,3 +332,68 @@ describe("結果（FR-025・FR-030）", () => {
     expect(q(".transfer-result")).toBeNull();
   });
 });
+
+describe("形式ごとの設定（US3。FR-016〜FR-018）", () => {
+  const schema = {
+    type: "object",
+    properties: { sep: { type: "string", default: ",", maxLength: 1 } },
+  };
+
+  it("optionsSchema が無い形式は、欄を出さない", () => {
+    setup([csv]);
+    all(".transfer-porter")[0]?.click();
+    expect(q(".options-form")).toBeNull();
+  });
+
+  it("あれば、フォームを出し、実行で、検査を通した値を渡す", async () => {
+    const t = setup([{ ...csv, optionsSchema: schema }]);
+    all(".transfer-porter")[0]?.click();
+    expect(all(".options-field")).toHaveLength(1);
+    type(location() as HTMLInputElement, "/in/a.csv");
+    run()?.click();
+    await tick();
+    expect(t.startImport.mock.calls[0]?.[0].options).toEqual({ sep: "," });
+  });
+
+  it("誤りがあれば実行できない", async () => {
+    const t = setup([{ ...csv, optionsSchema: schema }]);
+    all(".transfer-porter")[0]?.click();
+    type(location() as HTMLInputElement, "/in/a.csv");
+    type(q<HTMLInputElement>(".options-field input") as HTMLInputElement, "ab");
+    expect(run()?.disabled).toBe(true);
+    run()?.click();
+    await tick();
+    expect(t.startImport).not.toHaveBeenCalled();
+  });
+
+  it("描けない形式は、項目名つきの案内を出し、実行できない", async () => {
+    const t = setup([
+      {
+        ...csv,
+        optionsSchema: { type: "object", properties: { m: { $ref: "#" } } },
+      },
+    ]);
+    all(".transfer-porter")[0]?.click();
+    type(location() as HTMLInputElement, "/in/a.csv");
+    expect(q(".options-unsupported")?.textContent).toContain("m");
+    expect(run()?.disabled).toBe(true);
+    run()?.click();
+    await tick();
+    expect(t.startImport).not.toHaveBeenCalled();
+  });
+
+  it("前回の値を入れ、実行すると覚える", async () => {
+    const savedOptions = {
+      load: vi.fn(async () => ({ sep: ";" })),
+      save: vi.fn(async () => {}),
+    };
+    const t = setup([{ ...csv, optionsSchema: schema }], { savedOptions });
+    all(".transfer-porter")[0]?.click();
+    await tick();
+    type(location() as HTMLInputElement, "/in/a.csv");
+    run()?.click();
+    await tick();
+    expect(t.startImport.mock.calls[0]?.[0].options).toEqual({ sep: ";" });
+    expect(savedOptions.save).toHaveBeenCalledWith(csv.key, { sep: ";" });
+  });
+});

@@ -12,9 +12,12 @@ import {
   type PickLocation,
   toScope,
 } from "../../transfer/common-options";
+import OptionsForm from "../../transfer/options-form/OptionsForm";
+import { createOptionsState } from "../../transfer/options-form/options-state";
 import type { PorterEntry, PorterList } from "../../transfer/porters";
 import { type ReportContext, summarizeReport } from "../../transfer/report";
 import type { RunReport, TransferRunner } from "../../transfer/runner";
+import type { SavedOptions } from "../../transfer/saved-options";
 
 export interface ExportPageDeps {
   porters: Pick<PorterList, "entries" | "subscribe">;
@@ -27,6 +30,8 @@ export interface ExportPageDeps {
   /** 対象にできるラベル。 */
   labels(): readonly LabelChoice[];
   pickLocation: PickLocation;
+  /** 形式ごとの前回の設定値（`ui.porterOptions`）。無ければ、覚えない。 */
+  savedOptions?: Pick<SavedOptions, "load" | "save"> | undefined;
   /** 上書きの確認（承諾なら true）。 */
   confirm(message: string): Promise<boolean>;
   /** サイドバーの拡張機能を開く（形式が 0 件のときの導線）。 */
@@ -63,10 +68,11 @@ export default function ExportPage(props: { deps: ExportPageDeps }) {
     context: ReportContext;
   } | null>(null);
 
+  const options = createOptionsState(selected, deps.savedOptions);
   const selectedCount = () => deps.selectedAssetIds().length;
   const problem = createMemo(() => {
     if (active()) return "transfer.reason.running" as const;
-    return commonProblem(value(), selectedCount());
+    return commonProblem(value(), selectedCount()) ?? options.problem();
   });
 
   const reasonText = () => {
@@ -77,6 +83,10 @@ export default function ExportPage(props: { deps: ExportPageDeps }) {
   async function execute(): Promise<void> {
     const porter = selected();
     if (porter === undefined || problem() !== null) return;
+    await options.ready();
+    // 実行の直前にも、同じ検査を通す。通った値だけを拡張機能へ渡す。
+    const checked = options.commit();
+    if (!checked.ok) return;
     const context: ReportContext = {
       kind: "export",
       porterTitle: porter.title,
@@ -91,7 +101,7 @@ export default function ExportPage(props: { deps: ExportPageDeps }) {
       },
       scope: toScope(value(), deps.selectedAssetIds()),
       location: value().location.trim(),
-      options: {},
+      options: checked.value,
       overwriteConfirmed: false,
     };
     setResult(null);
@@ -187,6 +197,15 @@ export default function ExportPage(props: { deps: ExportPageDeps }) {
                 pickLocation={deps.pickLocation}
                 disabled={active()}
               />
+              <Show when={porter.optionsSchema !== null}>
+                <h4>{t("transfer.options.title")}</h4>
+                <OptionsForm
+                  schema={porter.optionsSchema ?? {}}
+                  value={options.value()}
+                  onChange={options.setValue}
+                  disabled={active()}
+                />
+              </Show>
               <Show when={active()}>
                 <div class="transfer-progress" role="status">
                   <Show

@@ -2120,6 +2120,59 @@ fieldset.ribbon-group {
   cursor: default;
 }
 
+/* 形式ごとの設定のフォーム（012 US3） */
+.options-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.options-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.options-choices {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+.options-switch {
+  align-self: flex-start;
+}
+
+.options-required {
+  color: var(--color-error, var(--color-fg-muted));
+}
+
+.options-description,
+.options-unsupported {
+  margin: 0;
+  color: var(--color-fg-muted);
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+
+.options-error {
+  margin: 0;
+  color: var(--color-error, var(--color-fg));
+  font-size: 0.9em;
+}
+
+.options-field [aria-invalid="true"] {
+  border-color: var(--color-error, var(--color-border));
+}
+
 /*
  * 押せないボタンは、必ずグレーアウトする（見た目から、押せるかどうかが分かるように）。
  * ボタンの種類（.primary・.icon-button・.danger など）ごとに、色や背景が決まっていても、押せないときは、この規則が勝つ

@@ -82,6 +82,7 @@ function setup(
     porters: { entries: () => entries, subscribe: () => () => {} },
     runner: {
       startExport,
+      cancel: vi.fn(async () => {}),
       current: () => run,
       isActive: () => active,
       subscribe: (l) => {

@@ -26,6 +26,8 @@ function setup(
   options: {
     host?: Partial<TransferRunHost>;
     port?: Parameters<typeof createFakeTransferPort>[0];
+    /** 進捗のまとめの間隔（既定の 100 ms は、runner-cancel.test.ts で確かめる）。 */
+    progressMs?: number;
   } = {},
 ) {
   const fake = createFakeTransferPort({
@@ -42,6 +44,9 @@ function setup(
     port: fake.port,
     host,
     now: () => clock++,
+    ...(options.progressMs === undefined
+      ? {}
+      : { progressMs: options.progressMs }),
   });
   const phases: TransferRunPhase[] = [];
   runner.subscribe(() => {
@@ -125,6 +130,7 @@ describe("書き出しの成功", () => {
       message: string | undefined;
     }[] = [];
     const t = setup({
+      progressMs: 0,
       host: {
         runExport: async (req) => {
           req.onProgress(0.5, "half\u0007way");

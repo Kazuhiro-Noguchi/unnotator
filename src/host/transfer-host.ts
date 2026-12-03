@@ -1,14 +1,17 @@
 // 登録された `ExporterImpl`・`ImporterImpl` を、その拡張機能の裏の枠の中で呼ぶ（T021。research.md R3・R8）。
 // ホスト側は、`ExportContext`/`ImportContext` の素（関数を含まない値）だけを枠へ送る。
 // `signal`・`progress`・`writeFile`・`readFile` は、枠の中（`packages/frame-runtime`）で組み立てる。
-// 10 秒の打ち切り・進捗の表示・キャンセルの操作は、呼び出し側（US4）が行う。
+// キャンセルは、枠の `signal` を `abort` する。拡張機能が止まるまで待つ（10 秒の打ち切りは、呼び出し側が `terminate` で行う）。
+// 枠からの進捗は、1 秒に 20 回まで（超えたら捨てる）。
 import { sanitizeText } from "../shell/sanitize-text";
 import { ChannelError } from "./channel";
 
 /** 進捗の文の長さの上限。 */
 export const MAX_PROGRESS_MESSAGE_CHARS = 200;
+/** 枠からの進捗を受ける上限（1 秒あたりの回数）。 */
+export const MAX_PROGRESS_PER_SECOND = 20;
 
-export type TransferFailureKind = "failed";
+export type TransferFailureKind = "failed" | "unresponsive";
 
 /** 拡張機能（またはその枠）の失敗。ホストは落とさず、この失敗として返す。 */
 export class TransferHostError extends Error {
@@ -58,6 +61,9 @@ export interface TransferHostDeps {
   background(extensionId: string): Promise<TransferFrame | undefined>;
   /** 取り込みの書き込みを、作業場へ振り分ける。 */
   staging?: TransferStaging;
+  /** 打ち切りで、その拡張機能の裏の枠を作り直す（`isolation` の `removeFrames` と同じ手段）。 */
+  recreateFrame?(extId: string): Promise<void> | void;
+  now?: () => number;
 }
 
 interface RequestBase {
@@ -87,8 +93,13 @@ export interface ImportRequest extends RequestBase {
 export interface TransferHost {
   runExport(request: ExportRequest): Promise<ExportResultDto>;
   runImport(request: ImportRequest): Promise<ImportResultDto>;
-  /** 枠からの進捗の報告を、実行中のセッションの受け口へ渡す。実行中でなければ無視する。 */
+  /** 枠からの進捗の報告を、実行中のセッションの受け口へ渡す。実行中でなければ無視する。1 秒に 20 回まで。 */
   deliverProgress(session: string, value: unknown): void;
+  /**
+   * 応じない拡張機能を打ち切る: 裏の枠を作り直し、その拡張機能の実行中の呼び出しを、`unresponsive` の失敗で終える。
+   * 次の実行は、枠を作り直して始まる。
+   */
+  terminate(extId: string): Promise<void>;
 }
 
 function isSkipped(v: unknown): v is SkippedDto {
@@ -127,6 +138,11 @@ let tokenCounter = 0;
 
 export function createTransferHost(deps: TransferHostDeps): TransferHost {
   const sinks = new Map<string, ProgressSink>();
+  const now = deps.now ?? Date.now;
+  /** セッションごとの、直近 1 秒に受けた時刻。 */
+  const recent = new Map<string, number[]>();
+  /** 実行中の呼び出しを、打ち切りで終わらせる口（拡張機能 ID ごと）。 */
+  const killers = new Map<string, Set<(error: Error) => void>>();
 
   async function run(
     request: RequestBase,
@@ -136,10 +152,24 @@ export function createTransferHost(deps: TransferHostDeps): TransferHost {
   ): Promise<unknown> {
     // 受け口は、最初の await より前に結ぶ（起動中の進捗も取りこぼさない）。
     sinks.set(request.session, request.onProgress);
+    let kill: (error: Error) => void = () => {};
+    const killed = new Promise<never>((_, reject) => {
+      kill = reject;
+    });
+    killed.catch(() => {});
+    const set = killers.get(request.extId) ?? new Set();
+    set.add(kill);
+    killers.set(request.extId, set);
     try {
-      return await runInFrame(request, kind, member, context);
+      return await Promise.race([
+        runInFrame(request, kind, member, context),
+        killed,
+      ]);
     } finally {
       sinks.delete(request.session);
+      recent.delete(request.session);
+      set.delete(kill);
+      if (set.size === 0) killers.delete(request.extId);
     }
   }
 
@@ -169,15 +199,8 @@ export function createTransferHost(deps: TransferHostDeps): TransferHost {
     const onAbort = () => {
       void live.call("abort", { token }).catch(() => {});
     };
-    let rejectAborted: (e: unknown) => void = () => {};
-    const aborted = new Promise<never>((_, reject) => {
-      rejectAborted = reject;
-    });
-    const abortListener = () => {
-      onAbort();
-      rejectAborted(new DOMException("aborted", "AbortError"));
-    };
-    request.signal.addEventListener("abort", abortListener, { once: true });
+    // 拡張機能が止まるまで待つ（応じないときは、呼び出し側が `terminate` で打ち切る）。
+    request.signal.addEventListener("abort", onAbort, { once: true });
     try {
       const invoked = live
         .call("invoke", {
@@ -194,9 +217,20 @@ export function createTransferHost(deps: TransferHostDeps): TransferHost {
               : String(error);
           throw new TransferHostError("failed", text);
         });
-      return await Promise.race([invoked, aborted]);
+      let result: unknown;
+      try {
+        result = await invoked;
+      } catch (error) {
+        // 中止したあとの失敗は、中止として扱う（拡張機能が中断で投げる例外を、失敗にしない）
+        if (request.signal.aborted)
+          throw new DOMException("aborted", "AbortError");
+        throw error;
+      }
+      if (request.signal.aborted)
+        throw new DOMException("aborted", "AbortError");
+      return result;
     } finally {
-      request.signal.removeEventListener("abort", abortListener);
+      request.signal.removeEventListener("abort", onAbort);
     }
   }
 
@@ -232,9 +266,25 @@ export function createTransferHost(deps: TransferHostDeps): TransferHost {
         throw error;
       }
     },
+    async terminate(extId) {
+      const set = killers.get(extId);
+      for (const kill of [...(set ?? [])]) {
+        kill(new TransferHostError("unresponsive", "no response to cancel"));
+      }
+      await deps.recreateFrame?.(extId);
+    },
     deliverProgress(session, value) {
       const sink = sinks.get(session);
       if (sink === undefined) return;
+      // 1 秒に 20 回まで（超えた分は捨てる）。画面を、枠の洪水から守る。
+      const t = now();
+      const times = (recent.get(session) ?? []).filter((at) => t - at < 1000);
+      if (times.length >= MAX_PROGRESS_PER_SECOND) {
+        recent.set(session, times);
+        return;
+      }
+      times.push(t);
+      recent.set(session, times);
       const v = (typeof value === "object" && value !== null ? value : {}) as {
         fraction?: unknown;
         message?: unknown;

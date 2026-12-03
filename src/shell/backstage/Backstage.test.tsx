@@ -57,6 +57,7 @@ describe("Backstage（部品）", () => {
       porters: { entries: () => [], subscribe: () => () => {} },
       runner: {
         startExport: vi.fn(),
+        cancel: vi.fn(),
         current: () => null,
         isActive: () => false,
         subscribe: () => () => {},

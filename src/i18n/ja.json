@@ -563,6 +563,8 @@
   "transfer.source.extensions": "対応する拡張子: {list}",
   "transfer.confirm.leave": "実行中の書き出し・取り込みを中止して、閉じますか？ 取り込みは、何も残りません。",
   "transfer.confirm.saveDuringExport": "書き出しの実行中です。いま保存しますか？ 書き出しは続きます。",
+  "transfer.cancelling": "キャンセル中…",
+  "transfer.status.exporting": "書き出し中",
   "transfer.status.importing": "取り込み中",
   "transfer.status.editBlocked": "取り込みが終わるまで編集できません。",
   "transfer.options.title": "形式の設定",

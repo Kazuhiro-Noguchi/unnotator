@@ -250,6 +250,25 @@ describe("実行ボタン（FR-012）", () => {
     type(location() as HTMLInputElement, "/in/a.csv");
     run()?.click();
     await tick();
+    t.setRun({
+      id: "run-1",
+      kind: "import",
+      porter: "com.example.a/csv",
+      request: {
+        porter: {
+          key: "com.example.a/csv",
+          extId: "com.example.a",
+          title: "CSV",
+          input: "file",
+        },
+        location: "/in/a.csv",
+        options: {},
+      },
+      phase: "running",
+      fraction: null,
+      message: undefined,
+      startedAt: 0,
+    });
     expect(run()?.disabled).toBe(true);
     expect(q(".transfer-run-reason")?.textContent).toMatch(/実行中/);
     expect(q(".transfer-progress")).not.toBeNull();
@@ -257,6 +276,7 @@ describe("実行ボタン（FR-012）", () => {
     expect(t.cancel).toHaveBeenCalledTimes(1);
     finish(done);
     await tick();
+    t.setRun(null);
     expect(run()?.disabled).toBe(false);
     expect(q(".transfer-progress")).toBeNull();
     expect(q(".transfer-cancel")).toBeNull();

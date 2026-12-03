@@ -563,6 +563,8 @@
   "transfer.source.extensions": "Supported extensions: {list}",
   "transfer.confirm.leave": "Cancel the running export or import and close? An import leaves nothing behind.",
   "transfer.confirm.saveDuringExport": "An export is running. Save now? The export continues.",
+  "transfer.cancelling": "Cancelling…",
+  "transfer.status.exporting": "Exporting",
   "transfer.status.importing": "Importing",
   "transfer.status.editBlocked": "You cannot edit until the import finishes.",
   "transfer.options.title": "Format settings",

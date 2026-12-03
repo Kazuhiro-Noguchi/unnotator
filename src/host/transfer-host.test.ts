@@ -130,25 +130,87 @@ describe("書き出し", () => {
     ]);
   });
 
-  it("中断すると、枠へ abort を伝え、AbortError で返す。10 秒の打ち切りは呼び出し側が行う", async () => {
+  it("中断すると、枠へ abort を伝える。拡張機能が止まったら、AbortError で返す", async () => {
     const calls: Array<[string, unknown]> = [];
+    let stop: () => void = () => {};
     const { host } = setup({
       background: async () => ({
         call: (m: string, a: unknown) => {
           calls.push([m, a]);
-          return m === "invoke" ? new Promise(() => {}) : Promise.resolve(null);
+          if (m === "invoke")
+            return new Promise((_, reject) => {
+              stop = () => reject(new ChannelError("Internal", "AbortError"));
+            });
+          return Promise.resolve(null);
         },
+      }),
+    });
+    const controller = new AbortController();
+    const promise = host.runExport(exportRequest(controller.signal));
+    const settled = vi.fn();
+    promise.then(settled, settled);
+    await new Promise((r) => setTimeout(r, 0));
+    controller.abort();
+    await new Promise((r) => setTimeout(r, 0));
+    const invoke = calls.find(([m]) => m === "invoke")?.[1] as {
+      withSignal: string;
+    };
+    expect(calls).toContainEqual(["abort", { token: invoke.withSignal }]);
+    // 拡張機能が止まるまでは、返さない（応じないものの打ち切りは、呼び出し側が `terminate` で行う）
+    expect(settled).not.toHaveBeenCalled();
+    stop();
+    await expect(promise).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("中断したあとに結果が返っても、AbortError で返す（取り消した実行の結果は使わない）", async () => {
+    let finish: (v: unknown) => void = () => {};
+    const { host } = setup({
+      background: async () => ({
+        call: (m: string) =>
+          m === "invoke"
+            ? new Promise((resolve) => {
+                finish = resolve;
+              })
+            : Promise.resolve(null),
       }),
     });
     const controller = new AbortController();
     const promise = host.runExport(exportRequest(controller.signal));
     await new Promise((r) => setTimeout(r, 0));
     controller.abort();
+    finish({ written: 1, skipped: [] });
     await expect(promise).rejects.toMatchObject({ name: "AbortError" });
-    const invoke = calls.find(([m]) => m === "invoke")?.[1] as {
-      withSignal: string;
-    };
-    expect(calls).toContainEqual(["abort", { token: invoke.withSignal }]);
+  });
+
+  it("terminate は、その拡張機能の裏の枠を作り直し、応じない実行を unresponsive で終える", async () => {
+    const recreate = vi.fn(async (_id: string) => {});
+    const { host } = setup({
+      recreateFrame: recreate,
+      background: async () => ({
+        call: (m: string) =>
+          m === "invoke" ? new Promise(() => {}) : Promise.resolve(null),
+      }),
+    });
+    const controller = new AbortController();
+    const promise = host.runExport(exportRequest(controller.signal));
+    const caught = promise.then(
+      () => null,
+      (e: unknown) => e,
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    controller.abort();
+    await host.terminate(EXT);
+    expect(recreate).toHaveBeenCalledWith(EXT);
+    expect(await caught).toMatchObject({ kind: "unresponsive" });
+  });
+
+  it("terminate は、ほかの拡張機能の実行には触れない", async () => {
+    const recreate = vi.fn(async (_id: string) => {});
+    const { host } = setup({ recreateFrame: recreate });
+    await host.terminate("com.example.other");
+    expect(recreate).toHaveBeenCalledWith("com.example.other");
+    // 実行中でなくても失敗しない
+    await expect(host.terminate(EXT)).resolves.toBeUndefined();
   });
 
   it("拡張機能の例外は隔離され、failed（理由の文つき）で返る。ホストは落ちない", async () => {
@@ -251,6 +313,40 @@ describe("進捗", () => {
       [0, undefined],
       [null, "no fraction"],
     ]);
+  });
+});
+
+describe("進捗の間引き（1 秒に 20 回まで）", () => {
+  it("同じ 1 秒のうちに 21 回目からは捨てる。1 秒たてば、また受ける", async () => {
+    let clock = 10_000;
+    const onProgress = vi.fn();
+    const { host } = setup({ now: () => clock } as Partial<TransferHostDeps>);
+    const running = host.runExport(
+      exportRequest(new AbortController().signal, onProgress),
+    );
+    for (let i = 0; i < 30; i += 1) {
+      host.deliverProgress(SESSION, { fraction: i / 100 });
+      clock += 10; // 30 回で 300 ms
+    }
+    expect(onProgress).toHaveBeenCalledTimes(20);
+    clock += 1_000;
+    host.deliverProgress(SESSION, { fraction: 0.9, message: "later" });
+    expect(onProgress).toHaveBeenCalledTimes(21);
+    expect(onProgress).toHaveBeenLastCalledWith(0.9, "later");
+    await running;
+  });
+
+  it("間引いても、実行が終わるまでの報告は壊れない（完了の 1.0 は、実行の終わりで表す）", async () => {
+    const clock = 0;
+    const onProgress = vi.fn();
+    const { host } = setup({ now: () => clock } as Partial<TransferHostDeps>);
+    const running = host.runExport(
+      exportRequest(new AbortController().signal, onProgress),
+    );
+    for (let i = 0; i < 100; i += 1)
+      host.deliverProgress(SESSION, { fraction: 0.5 });
+    await running;
+    expect(onProgress.mock.calls.length).toBeLessThanOrEqual(20);
   });
 });
 

@@ -14,7 +14,12 @@ import {
   createBlockedProblems,
 } from "./blocked-problems";
 import { JobsView } from "./JobsView";
-import { bindJobStatus, createJobStore, type JobStore } from "./jobs";
+import {
+  bindJobStatus,
+  createJobStore,
+  type JobStore,
+  type TransferJobSource,
+} from "./jobs";
 import { OutputToolbar, OutputView } from "./OutputView";
 import {
   createOutputStore,
@@ -45,6 +50,8 @@ export interface RegisterPanelViewsOptions {
   logLevel?: Pick<LogLevelStore, "level" | "set"> | undefined;
   /** 問題の [拡張機能を開く]（サイドバーの該当の拡張機能を選んで表示する）。 */
   onOpenExtension?: ((extId: string) => void) | undefined;
+  /** 書き出し・取り込みの実行。渡すと、「ジョブ」に `kind: "transfer"` の行を出す。 */
+  transfer?: TransferJobSource | undefined;
   /** シェルの問題の集まり。既定は `problemStore`。 */
   shellProblems?:
     | {
@@ -69,7 +76,10 @@ export function registerPanelViews(
   blocked: BlockedProblems | null;
 } {
   const { views, port, extensions } = options;
-  const jobs = createJobStore({ port });
+  const jobs = createJobStore({
+    port,
+    ...(options.transfer ? { transfer: options.transfer } : {}),
+  });
   const blocked = options.trust
     ? createBlockedProblems({ trust: options.trust, extensions })
     : null;

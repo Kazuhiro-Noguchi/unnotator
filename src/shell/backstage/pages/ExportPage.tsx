@@ -18,12 +18,13 @@ import type { PorterEntry, PorterList } from "../../transfer/porters";
 import { type ReportContext, summarizeReport } from "../../transfer/report";
 import type { RunReport, TransferRunner } from "../../transfer/runner";
 import type { SavedOptions } from "../../transfer/saved-options";
+import RunView from "../RunView";
 
 export interface ExportPageDeps {
   porters: Pick<PorterList, "entries" | "subscribe">;
   runner: Pick<
     TransferRunner,
-    "startExport" | "current" | "isActive" | "subscribe"
+    "startExport" | "cancel" | "current" | "isActive" | "subscribe"
   >;
   /** アセットツリーで選んでいるアセットの ID。 */
   selectedAssetIds(): readonly string[];
@@ -47,11 +48,9 @@ export default function ExportPage(props: { deps: ExportPageDeps }) {
   const [entries, setEntries] = createSignal(deps.porters.entries());
   onCleanup(deps.porters.subscribe(() => setEntries(deps.porters.entries())));
   const [active, setActive] = createSignal(deps.runner.isActive());
-  const [run, setRun] = createSignal(deps.runner.current());
   onCleanup(
     deps.runner.subscribe(() => {
       setActive(deps.runner.isActive());
-      setRun(deps.runner.current());
     }),
   );
 
@@ -206,19 +205,7 @@ export default function ExportPage(props: { deps: ExportPageDeps }) {
                   disabled={active()}
                 />
               </Show>
-              <Show when={active()}>
-                <div class="transfer-progress" role="status">
-                  <Show
-                    when={run()?.fraction ?? null}
-                    fallback={<progress max="1" />}
-                  >
-                    {(fraction) => <progress max="1" value={fraction()} />}
-                  </Show>
-                  <span class="transfer-progress-message">
-                    {run()?.message ?? ""}
-                  </span>
-                </div>
-              </Show>
+              <RunView runner={deps.runner} />
               <div class="transfer-actions">
                 <button
                   type="button"

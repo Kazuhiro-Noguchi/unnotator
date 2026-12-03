@@ -101,7 +101,11 @@ import {
   setPaletteOpen,
   setSettingsOpen,
 } from "./shell/ui-state";
-import { installTransferUi, transferGuard } from "./transfer-instance";
+import {
+  installTransferUi,
+  transferGuard,
+  transferRunner,
+} from "./transfer-instance";
 
 // ---- 組み立て（モジュールの読み込み時に 1 回） ----
 // OS 標準のダイアログ。開けないとき（ブラウザでの開発）だけ、パス入力の簡易ダイアログに切り替える
@@ -301,6 +305,7 @@ const panelViews = registerPanelViews({
   extensions: extensionsView.store,
   status: statusStore,
   ctx,
+  transfer: transferRunner,
   trust: trustStore,
   logLevel,
   onChooseTrust: () => trustStore.openChooser(),

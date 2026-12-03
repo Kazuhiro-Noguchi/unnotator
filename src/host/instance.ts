@@ -169,6 +169,11 @@ export const transferHost = createTransferHost({
   activate: (id, options) => extensionHost.manager.activate(id, options),
   background: async (id) => extensionHost.frames.background(id)?.channel,
   staging: hostApp.api.importStaging,
+  // 打ち切り（キャンセルに 10 秒応じない）: 裏の枠を取り除き、登録も外す。次の実行で、枠を作り直して起動する。
+  recreateFrame: async (id) => {
+    extensionHost.frames.removeAll(id);
+    await extensionHost.manager.deactivate(id, { timeoutMs: 0 });
+  },
 });
 
 export const extensionHost = createExtensionHost({

@@ -2096,8 +2096,33 @@ fieldset.ribbon-group {
   font-size: 0.9em;
 }
 
+.transfer-progress-title {
+  flex: none;
+  font-weight: 600;
+}
+
+.transfer-progress-message {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .transfer-cancel {
   flex: none;
+}
+
+/* 押せないボタン（キャンセル中）は、グレーアウトし、押せないことが見える */
+.transfer-cancel:disabled,
+.job-cancel:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.job-blocked {
+  color: var(--color-fg-muted);
+  font-size: 0.9em;
 }
 
 .transfer-result {

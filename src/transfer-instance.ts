@@ -25,6 +25,7 @@ import { createPorterList } from "./shell/transfer/porters";
 import { type ReportContext, reportRun } from "./shell/transfer/report";
 import { createTransferRunner, type RunReport } from "./shell/transfer/runner";
 import { createSavedOptions } from "./shell/transfer/saved-options";
+import { bindTransferStatus } from "./shell/transfer/status";
 import { dialogFolderPicker } from "./shell/ui-state";
 
 const transferPort = createTransferPort();
@@ -75,25 +76,13 @@ export function installTransferUi(options: {
     notify: (level, text) => notify(level, text, { source: "core" }),
   });
 
-  // 取り込み中は、編集・保存・切り替えを止める（`transferRunning`）。理由はステータスバーに出す。
+  // 実行中の進捗と状態をステータスバーへ。取り込み中は、編集・保存・切り替えを止める（`transferRunning`）。理由は項目に出す。
+  const status = bindTransferStatus({ runner, status: statusStore });
   bindTransferLock({
     ctx,
     runner,
     port: transferPort,
-    onChange: (running) =>
-      statusStore.setItem(
-        running
-          ? {
-              source: "core",
-              id: "transfer",
-              alignment: "left",
-              priority: 50,
-              text: t("transfer.status.importing"),
-              tooltip: t("transfer.status.editBlocked"),
-            }
-          : null,
-        { source: "core", id: "transfer" },
-      ),
+    onChange: (running) => status.setLocked(running),
   });
 
   const pickLocation: PickLocation = async ({ kind, title, extensions }) => {

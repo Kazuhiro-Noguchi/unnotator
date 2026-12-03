@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkerStateDto, WorkerStatusDto } from "../../ipc/bindings";
 import { createFakePort } from "../extensions/port";
 import { createStatusStore } from "../status/store";
+import type { TransferRun } from "../transfer/runner";
 import {
   bindJobStatus,
   createJobStore,
@@ -319,5 +320,151 @@ describe("bindJobStatus: ステータスバー", () => {
     fake.emit("pythonJob", started("1"));
     store.reset();
     expect(statusStore.state().jobs).toBe(0);
+  });
+});
+
+describe("JobStore: 書き出し・取り込みの行（kind: transfer）", () => {
+  function fakeRunner() {
+    let run: TransferRun | null = null;
+    const listeners = new Set<() => void>();
+    const cancel = vi.fn(async () => {});
+    return {
+      source: {
+        current: () => run,
+        subscribe: (listener: () => void) => {
+          listeners.add(listener);
+          return () => void listeners.delete(listener);
+        },
+        cancel,
+      },
+      cancel,
+      set(next: TransferRun | null) {
+        run = next;
+        for (const listener of [...listeners]) listener();
+      },
+    };
+  }
+  const makeRun = (over: Partial<TransferRun> = {}): TransferRun =>
+    ({
+      id: "run-1",
+      kind: "export",
+      porter: "acme.tool/csv",
+      request: {
+        porter: {
+          key: "acme.tool/csv",
+          extId: "acme.tool",
+          title: "CSV\u0007",
+          output: "file",
+        },
+      },
+      phase: "running",
+      fraction: null,
+      message: undefined,
+      startedAt: 5,
+      ...over,
+    }) as TransferRun;
+  const make = (maxFinished?: number) => {
+    const fake = createFakePort();
+    const runner = fakeRunner();
+    const store = createJobStore({
+      port: fake.port,
+      now: () => 1000,
+      transfer: runner.source,
+      ...(maxFinished === undefined ? {} : { maxFinished }),
+    });
+    return { fake, runner, store };
+  };
+
+  it("実行が始まると、kind: transfer の行が出る（形式名は浄化）。Python の行は kind: python", () => {
+    const { fake, runner, store } = make();
+    fake.emit("pythonJob", started("1"));
+    runner.set(makeRun());
+    const rows = store.jobs();
+    expect(rows.map((j) => j.kind)).toEqual(["python", "transfer"]);
+    expect(rows[1]).toMatchObject({
+      extId: "acme.tool",
+      requestKey: "run-1",
+      method: "CSV",
+      phase: "Started",
+      fraction: null,
+      message: null,
+      cancelling: false,
+    });
+    expect(store.activeCount()).toBe(2);
+  });
+
+  it("進捗とメッセージが行に出る（まとめは実行側。ここでは遅らせない）", () => {
+    const { runner, store } = make();
+    runner.set(makeRun());
+    runner.set(makeRun({ fraction: 0.4, message: "half" }));
+    expect(store.jobs()[0]).toMatchObject({ fraction: 0.4, message: "half" });
+  });
+
+  it("キャンセル中は cancelling。キャンセルは実行側へ渡る（Python の port は呼ばない）", async () => {
+    const { fake, runner, store } = make();
+    runner.set(makeRun());
+    await store.cancelTransfer();
+    expect(runner.cancel).toHaveBeenCalledTimes(1);
+    runner.set(makeRun({ phase: "cancelling" }));
+    expect(store.jobs()[0]).toMatchObject({
+      phase: "Started",
+      cancelling: true,
+    });
+    expect(fake.calls.filter((c) => c.name === "cancelJob")).toEqual([]);
+  });
+
+  it("取り込み中は、編集できない理由の印（editBlocked）。書き出しは付かない", () => {
+    const { runner, store } = make();
+    runner.set(makeRun({ kind: "import" }));
+    expect(store.jobs()[0]?.editBlocked).toBe(true);
+    runner.set(makeRun({ id: "run-1", kind: "import", phase: "done" }));
+    expect(store.jobs()[0]?.editBlocked).toBe(false);
+    runner.set(makeRun({ id: "run-2", kind: "export" }));
+    expect(store.jobs().at(-1)?.editBlocked).toBe(false);
+  });
+
+  it("終わると、done は Finished、cancelled は Cancelled、failed と aborted は Failed。aborted は印が付く", () => {
+    const { runner, store } = make();
+    const phases = [
+      ["done", "Finished", false],
+      ["cancelled", "Cancelled", false],
+      ["failed", "Failed", false],
+      ["aborted", "Failed", true],
+    ] as const;
+    phases.forEach(([phase, expected, aborted], i) => {
+      runner.set(makeRun({ id: `run-${i}`, phase }));
+      expect(store.jobs().at(-1)).toMatchObject({ phase: expected, aborted });
+    });
+    expect(store.activeCount()).toBe(0);
+  });
+
+  it("完了済みの件数は上限まで（古いものから捨てる）。実行中は捨てない", () => {
+    const { runner, store } = make(2);
+    for (let i = 0; i < 4; i += 1) {
+      runner.set(makeRun({ id: `run-${i}`, phase: "done" }));
+    }
+    runner.set(makeRun({ id: "run-live", phase: "running" }));
+    expect(store.jobs().map((j) => j.requestKey)).toEqual([
+      "run-2",
+      "run-3",
+      "run-live",
+    ]);
+  });
+
+  it("transfer の進捗は、Python のステータスバーの進捗に混ぜない。件数には数える", () => {
+    const { runner, store } = make();
+    const statusStore = createStatusStore();
+    bindJobStatus(store, statusStore);
+    runner.set(makeRun({ fraction: 0.5 }));
+    expect(statusStore.state().jobs).toBe(1);
+    expect(statusStore.state().progress).toBeNull();
+  });
+
+  it("reset で、終わった行は消える。実行中の行は残る", () => {
+    const { runner, store } = make();
+    runner.set(makeRun({ id: "old", phase: "done" }));
+    runner.set(makeRun({ id: "live" }));
+    store.reset();
+    expect(store.jobs().map((j) => j.requestKey)).toEqual(["live"]);
   });
 });

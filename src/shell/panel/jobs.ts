@@ -12,6 +12,7 @@ import type {
 import type { ExtensionsPort } from "../extensions/port";
 import { sanitizeText } from "../sanitize-text";
 import type { StatusStore } from "../status/store";
+import type { TransferRun, TransferRunner } from "../transfer/runner";
 
 /** 進捗の反映をまとめる待ち時間（ミリ秒）。 */
 export const PROGRESS_MS = 100;
@@ -20,7 +21,17 @@ export const MAX_FINISHED_JOBS = 50;
 const METHOD_MAX = 200;
 const MESSAGE_MAX = 400;
 
+/** ジョブの行の種類。`python` は Python の要求、`transfer` は書き出し・取り込み（012）。 */
+export type JobKind = "python" | "transfer";
+
 export type JobRow = {
+  kind: JobKind;
+  /** キャンセルを送った（打ち切りか停止を待っている）。`transfer` のみ。 */
+  cancelling: boolean;
+  /** 応じないため打ち切った。`transfer` のみ（`phase` は `Failed`）。 */
+  aborted: boolean;
+  /** 取り込み中で、編集できない（理由を行に出す）。`transfer` のみ。 */
+  editBlocked: boolean;
   /** 内部の ID（port の呼び出しに使う。表示は浄化してから）。 */
   extId: string;
   requestKey: string;
@@ -85,6 +96,8 @@ export type JobStore = {
   workers(): WorkerRow[];
   /** 実行中のジョブの件数。 */
   activeCount(): number;
+  /** 実行中の書き出し・取り込みをキャンセルする。 */
+  cancelTransfer(): Promise<void>;
   /** `python_state` の読み込みの失敗（無ければ null）。 */
   error(): string | null;
   /** `python_state` から、ワーカーの状態を読み直す。 */
@@ -95,8 +108,16 @@ export type JobStore = {
   dispose(): void;
 };
 
+/** 書き出し・取り込みの実行（`TransferRunner` の、使う部分）。 */
+export type TransferJobSource = Pick<
+  TransferRunner,
+  "current" | "subscribe" | "cancel"
+>;
+
 export type JobStoreOptions = {
   port: ExtensionsPort;
+  /** 渡すと、実行を `kind: "transfer"` の行にする。 */
+  transfer?: TransferJobSource;
   now?: () => number;
   progressMs?: number;
   maxFinished?: number;
@@ -122,7 +143,13 @@ export function createJobStore(options: JobStoreOptions): JobStore {
   const progressMs = options.progressMs ?? PROGRESS_MS;
   const maxFinished = options.maxFinished ?? MAX_FINISHED_JOBS;
 
+  let pythonJobs: JobRow[] = [];
+  let transferJobs: JobRow[] = [];
+  /** 画面に出す行（Python と書き出し・取り込みを、始まった順に）。 */
   let jobs: JobRow[] = [];
+  const merge = () => {
+    jobs = [...pythonJobs, ...transferJobs];
+  };
   let workers = new Map<string, WorkerRow>();
   let error: string | null = null;
   let disposed = false;
@@ -136,8 +163,8 @@ export function createJobStore(options: JobStoreOptions): JobStore {
   function onJob(event: PythonJobEvent): void {
     const key = keyOf(event.ext_id, event.request_key);
     if (event.phase === "Started") {
-      jobs = [
-        ...jobs.filter((j) => keyOf(j.extId, j.requestKey) !== key),
+      pythonJobs = [
+        ...pythonJobs.filter((j) => keyOf(j.extId, j.requestKey) !== key),
         {
           extId: event.ext_id,
           requestKey: event.request_key,
@@ -146,24 +173,32 @@ export function createJobStore(options: JobStoreOptions): JobStore {
           fraction: null,
           message: null,
           startedAt: now(),
+          kind: "python",
+          cancelling: false,
+          aborted: false,
+          editBlocked: false,
         },
       ];
+      merge();
       emit();
       return;
     }
     pending.delete(key);
-    const index = jobs.findIndex(
+    const index = pythonJobs.findIndex(
       (j) => keyOf(j.extId, j.requestKey) === key && j.phase === "Started",
     );
     if (index < 0) return;
-    jobs = jobs.map((job, i) =>
+    pythonJobs = pythonJobs.map((job, i) =>
       i === index ? { ...job, phase: event.phase } : job,
     );
     let surplus =
-      jobs.filter((j) => j.phase !== "Started").length - maxFinished;
+      pythonJobs.filter((j) => j.phase !== "Started").length - maxFinished;
     if (surplus > 0) {
-      jobs = jobs.filter((j) => j.phase === "Started" || surplus-- <= 0);
+      pythonJobs = pythonJobs.filter(
+        (j) => j.phase === "Started" || surplus-- <= 0,
+      );
     }
+    merge();
     emit();
   }
 
@@ -174,7 +209,7 @@ export function createJobStore(options: JobStoreOptions): JobStore {
     let changed = false;
     for (const event of events) {
       const key = keyOf(event.ext_id, event.request_key);
-      jobs = jobs.map((job) => {
+      pythonJobs = pythonJobs.map((job) => {
         if (keyOf(job.extId, job.requestKey) !== key || job.phase !== "Started")
           return job;
         changed = true;
@@ -193,12 +228,15 @@ export function createJobStore(options: JobStoreOptions): JobStore {
         };
       });
     }
-    if (changed) emit();
+    if (changed) {
+      merge();
+      emit();
+    }
   }
 
   function onProgress(event: PythonProgressEvent): void {
     const key = keyOf(event.ext_id, event.request_key);
-    const known = jobs.some(
+    const known = pythonJobs.some(
       (j) => keyOf(j.extId, j.requestKey) === key && j.phase === "Started",
     );
     if (!known) return;
@@ -213,7 +251,59 @@ export function createJobStore(options: JobStoreOptions): JobStore {
     emit();
   }
 
+  const PHASE_OF = {
+    done: "Finished",
+    failed: "Failed",
+    aborted: "Failed",
+    cancelled: "Cancelled",
+  } as const;
+
+  /** 実行の状態を、`kind: "transfer"` の行にする（進捗のまとめは、実行側で済んでいる）。 */
+  function onTransfer(): void {
+    const run = options.transfer?.current();
+    if (run === null || run === undefined) return;
+    const row = toTransferRow(run);
+    const exists = transferJobs.some((j) => j.requestKey === run.id);
+    transferJobs = exists
+      ? transferJobs.map((j) => (j.requestKey === run.id ? row : j))
+      : [...transferJobs, row];
+    let surplus =
+      transferJobs.filter((j) => j.phase !== "Started").length - maxFinished;
+    if (surplus > 0) {
+      transferJobs = transferJobs.filter(
+        (j) => j.phase === "Started" || surplus-- <= 0,
+      );
+    }
+    merge();
+    emit();
+  }
+
+  function toTransferRow(run: TransferRun): JobRow {
+    const active =
+      run.phase === "preparing" ||
+      run.phase === "running" ||
+      run.phase === "finalizing" ||
+      run.phase === "cancelling";
+    return {
+      kind: "transfer",
+      extId: run.request.porter.extId,
+      requestKey: run.id,
+      method: sanitizeText(run.request.porter.title, METHOD_MAX),
+      phase: active ? "Started" : PHASE_OF[run.phase as keyof typeof PHASE_OF],
+      fraction: run.fraction,
+      message:
+        run.message === undefined
+          ? null
+          : sanitizeText(run.message, MESSAGE_MAX),
+      startedAt: run.startedAt,
+      cancelling: run.phase === "cancelling",
+      aborted: run.phase === "aborted",
+      editBlocked: active && run.kind === "import",
+    };
+  }
+
   const offs = [
+    ...(options.transfer ? [options.transfer.subscribe(onTransfer)] : []),
     port.onPythonJob(onJob),
     port.onPythonProgress(onProgress),
     port.onPythonState(onState),
@@ -223,6 +313,9 @@ export function createJobStore(options: JobStoreOptions): JobStore {
     jobs: () => jobs,
     workers: () => [...workers.values()].sort((a, b) => cmp(a.extId, b.extId)),
     activeCount: () => jobs.filter((j) => j.phase === "Started").length,
+    cancelTransfer: async () => {
+      await options.transfer?.cancel();
+    },
     error: () => error,
     async refresh() {
       try {
@@ -240,7 +333,9 @@ export function createJobStore(options: JobStoreOptions): JobStore {
       pending.clear();
       if (timer !== undefined) clearTimeout(timer);
       timer = undefined;
-      jobs = [];
+      pythonJobs = [];
+      transferJobs = transferJobs.filter((j) => j.phase === "Started");
+      merge();
       emit();
     },
     subscribe(listener) {
@@ -277,7 +372,10 @@ export function bindJobStatus(
     status.setJobs(store.activeCount());
     const fractions = store
       .jobs()
-      .filter((j) => j.phase === "Started" && j.fraction !== null)
+      .filter(
+        (j) =>
+          j.kind === "python" && j.phase === "Started" && j.fraction !== null,
+      )
       .map((j) => j.fraction as number);
     if (fractions.length > 0) {
       const average = fractions.reduce((a, b) => a + b, 0) / fractions.length;

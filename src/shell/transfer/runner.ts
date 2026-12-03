@@ -14,6 +14,10 @@ import {
 const REASON_MAX = 200;
 const MESSAGE_MAX = 200;
 const FAILURE_MAX = 500;
+/** 画面へ進捗を反映するまとめの間隔（ミリ秒）。ジョブの `PROGRESS_MS` と同じ。 */
+export const PROGRESS_MS = 100;
+/** キャンセルを送って、応じない実装を打ち切るまでの時間（ミリ秒）。 */
+export const ABORT_TIMEOUT_MS = 10_000;
 
 export type TransferRunPhase =
   | "preparing"
@@ -99,6 +103,8 @@ export interface TransferRun {
 
 /** 枠の中の実装を呼ぶ入口（`TransferHost` の、使う部分）。 */
 export interface TransferRunHost {
+  /** 応じない拡張機能を打ち切る: その拡張機能の裏の枠を作り直す（走っている実行は、ここで終わる）。 */
+  terminate?(extId: string): Promise<void> | void;
   runExport(request: {
     extId: string;
     localId: string;
@@ -127,12 +133,16 @@ export interface TransferRunnerDeps {
   port: TransferPort;
   host: TransferRunHost;
   now?: () => number;
+  /** 進捗のまとめの間隔（既定 100 ms。0 以下ならまとめない）。 */
+  progressMs?: number;
+  /** キャンセルから打ち切りまでの時間（既定 10 秒）。 */
+  abortTimeoutMs?: number;
 }
 
 export class TransferBusyError extends Error {
   readonly code = "busy";
   constructor() {
-    super("a transfer is already running");
+    super("a transfer is already running (実行中のジョブがあります)");
     this.name = "TransferBusyError";
   }
 }
@@ -176,11 +186,29 @@ function failureOf(error: unknown, fallbackCode: string): RunFailure {
   };
 }
 
+/** 打ち切りで、実行の待ちを終えるための目印。 */
+class AbortedByTimeout extends Error {
+  constructor() {
+    super("the extension did not respond to cancel");
+    this.name = "AbortedByTimeout";
+  }
+}
+
 function isAbort(error: unknown): boolean {
   return (
     typeof error === "object" &&
     error !== null &&
     (error as { name?: unknown }).name === "AbortError"
+  );
+}
+
+/** 打ち切り（10 秒）か、ホストが応じない拡張機能を打ち切ったとき。 */
+function isUnresponsive(error: unknown): boolean {
+  return (
+    error instanceof AbortedByTimeout ||
+    (typeof error === "object" &&
+      error !== null &&
+      (error as { kind?: unknown }).kind === "unresponsive")
   );
 }
 
@@ -191,6 +219,18 @@ export function createTransferRunner(deps: TransferRunnerDeps): TransferRunner {
   const listeners = new Set<() => void>();
   let run: TransferRun | null = null;
   let controller: AbortController | null = null;
+  const progressMs = deps.progressMs ?? PROGRESS_MS;
+  const abortTimeoutMs = deps.abortTimeoutMs ?? ABORT_TIMEOUT_MS;
+  /** 打ち切りの待ちを終わらせる（実行ごと）。 */
+  let giveUp: ((error: Error) => void) | null = null;
+  let giveUpPromise: Promise<never> | null = null;
+  let abortTimer: ReturnType<typeof setTimeout> | undefined;
+  /** まとめている進捗（最新だけ）。 */
+  let progressTimer: ReturnType<typeof setTimeout> | undefined;
+  let pendingProgress: {
+    fraction: number | null;
+    message: string | undefined;
+  } | null = null;
   /** 実行の終わり（`cancel()` が待つ）。 */
   let settled: Promise<unknown> = Promise.resolve();
 
@@ -213,6 +253,7 @@ export function createTransferRunner(deps: TransferRunnerDeps): TransferRunner {
           : report.outcome === "aborted"
             ? "aborted"
             : "failed";
+    stopTimers();
     update({ phase, finishedAt: now(), report });
     return report;
   }
@@ -238,22 +279,70 @@ export function createTransferRunner(deps: TransferRunnerDeps): TransferRunner {
       startedAt: now(),
     };
     controller = new AbortController();
+    giveUpPromise = new Promise<never>((_, reject) => {
+      giveUp = reject;
+    });
+    // 待たれないままの拒否が、未処理の拒否にならないように
+    giveUpPromise.catch(() => {});
     emit();
     return controller;
   }
 
+  const normalize = (
+    fraction: number | null,
+    message: string | undefined,
+  ): { fraction: number | null; message: string | undefined } => ({
+    fraction:
+      fraction === null || !Number.isFinite(fraction)
+        ? null
+        : Math.min(1, Math.max(0, fraction)),
+    message:
+      message === undefined ? undefined : sanitizeText(message, MESSAGE_MAX),
+  });
+
+  const clearProgress = () => {
+    if (progressTimer !== undefined) clearTimeout(progressTimer);
+    progressTimer = undefined;
+    pendingProgress = null;
+  };
+
+  const flushProgress = () => {
+    progressTimer = undefined;
+    const next = pendingProgress;
+    pendingProgress = null;
+    if (next !== null && isActive()) update(next);
+  };
+
+  /** 最初の報告はすぐ反映し、続く報告は、最新の 1 つだけを `progressMs` ごとに反映する。 */
   const onProgress = (
     fraction: number | null,
     message: string | undefined,
-  ): void =>
-    update({
-      fraction:
-        fraction === null || !Number.isFinite(fraction)
-          ? null
-          : Math.min(1, Math.max(0, fraction)),
-      message:
-        message === undefined ? undefined : sanitizeText(message, MESSAGE_MAX),
-    });
+  ): void => {
+    if (!isActive()) return;
+    const next = normalize(fraction, message);
+    if (progressMs <= 0) {
+      update(next);
+      return;
+    }
+    if (progressTimer === undefined) {
+      update(next);
+      progressTimer = setTimeout(flushProgress, progressMs);
+      return;
+    }
+    pendingProgress = next;
+  };
+
+  /** 枠の中の実装を呼ぶ。キャンセルから 10 秒たったら、待つのをやめる。 */
+  const callHost = <T>(call: Promise<T>): Promise<T> =>
+    giveUpPromise === null ? call : Promise.race([call, giveUpPromise]);
+
+  const stopTimers = () => {
+    clearProgress();
+    if (abortTimer !== undefined) clearTimeout(abortTimer);
+    abortTimer = undefined;
+    giveUp = null;
+    giveUpPromise = null;
+  };
 
   async function startExport(request: ExportRunRequest): Promise<RunReport> {
     const abortController = begin("export", request);
@@ -271,8 +360,25 @@ export function createTransferRunner(deps: TransferRunnerDeps): TransferRunner {
 
   async function cancel(): Promise<void> {
     if (!isActive() || controller === null) return;
-    if (run?.phase !== "cancelling") update({ phase: "cancelling" });
+    if (run?.phase === "cancelling") {
+      await settled.catch(() => {});
+      return;
+    }
+    const extId = run?.request.porter.extId;
+    update({ phase: "cancelling" });
     controller.abort();
+    // 応じない実装は、時間が来たら打ち切る（裏の枠を作り直し、待つのをやめる）
+    abortTimer = setTimeout(() => {
+      abortTimer = undefined;
+      void (async () => {
+        try {
+          if (extId !== undefined) await deps.host.terminate?.(extId);
+        } catch {
+          // 作り直しの失敗は、打ち切りを止めない
+        }
+        giveUp?.(new AbortedByTimeout());
+      })();
+    }, abortTimeoutMs);
     await settled.catch(() => {});
   }
 
@@ -311,19 +417,22 @@ export function createTransferRunner(deps: TransferRunnerDeps): TransferRunner {
       update({ phase: "running" });
 
       fromHost = true;
-      const result = await deps.host.runExport({
-        extId,
-        localId,
-        session: opened.session,
-        assetIds: scope.asset_ids,
-        labelIds: request.scope.labelIds ?? null,
-        destination: request.location,
-        options: request.options,
-        signal,
-        onProgress,
-      });
+      const result = await callHost(
+        deps.host.runExport({
+          extId,
+          localId,
+          session: opened.session,
+          assetIds: scope.asset_ids,
+          labelIds: request.scope.labelIds ?? null,
+          destination: request.location,
+          options: request.options,
+          signal,
+          onProgress,
+        }),
+      );
 
       fromHost = false;
+      if (signal.aborted) throw new DOMException("aborted", "AbortError");
       update({ phase: "finalizing" });
       await deps.port.exportFinish(extId, opened.session);
       return finish({
@@ -333,7 +442,10 @@ export function createTransferRunner(deps: TransferRunnerDeps): TransferRunner {
       });
     } catch (error) {
       await abort();
-      if (isAbort(error)) {
+      if (isUnresponsive(error)) {
+        return finish({ outcome: "aborted", count: 0, skipped: [] });
+      }
+      if (isAbort(error) || signal.aborted) {
         return finish({ outcome: "cancelled", count: 0, skipped: [] });
       }
       if (fromHost) {
@@ -375,16 +487,18 @@ export function createTransferRunner(deps: TransferRunnerDeps): TransferRunner {
       update({ phase: "running" });
 
       fromHost = true;
-      const result = await deps.host.runImport({
-        extId,
-        localId,
-        session,
-        stage,
-        source: request.location,
-        options: request.options,
-        signal,
-        onProgress,
-      });
+      const result = await callHost(
+        deps.host.runImport({
+          extId,
+          localId,
+          session,
+          stage,
+          source: request.location,
+          options: request.options,
+          signal,
+          onProgress,
+        }),
+      );
       fromHost = false;
       if (signal.aborted) throw new DOMException("aborted", "AbortError");
 
@@ -397,7 +511,9 @@ export function createTransferRunner(deps: TransferRunnerDeps): TransferRunner {
         skipped: mergeSkipped(result.skipped),
       };
     } catch (error) {
-      if (isAbort(error) || signal.aborted) {
+      if (isUnresponsive(error)) {
+        report = { outcome: "aborted", count: 0, skipped: [] };
+      } else if (isAbort(error) || signal.aborted) {
         report = { outcome: "cancelled", count: 0, skipped: [] };
       } else if (fromHost) {
         const text = error instanceof Error ? error.message : String(error);

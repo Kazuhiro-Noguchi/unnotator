@@ -10,6 +10,7 @@ import { registerCoreViews } from "../layout/core-views";
 import { createViewRegistry } from "../layout/views";
 import { createStatusStore } from "../status/store";
 import { makeProblemSink } from "../testing/fakes";
+import type { TransferRun } from "../transfer/runner";
 import { createContext } from "../when/context";
 import { PROGRESS_MS } from "./jobs";
 import { registerPanelViews } from "./register";
@@ -57,6 +58,7 @@ function worker(
 async function setup(opts: {
   workers?: WorkerStatusDto[];
   entries?: ExtensionEntryDto[];
+  transfer?: NonNullable<Parameters<typeof registerPanelViews>[0]["transfer"]>;
 }) {
   const ctx = createContext();
   const { sink } = makeProblemSink();
@@ -76,6 +78,7 @@ async function setup(opts: {
     extensions,
     status,
     ctx,
+    ...(opts.transfer === undefined ? {} : { transfer: opts.transfer }),
   });
   const root = document.createElement("div");
   document.body.append(root);
@@ -287,6 +290,86 @@ describe("JobsView: ジョブの行", () => {
     await flush();
     expect(s.root.querySelectorAll(".job-row")).toHaveLength(0);
     expect(s.status.state().jobs).toBe(0);
+    s.reg.dispose();
+  });
+});
+
+describe("JobsView: 書き出し・取り込みの行", () => {
+  function transferSource() {
+    let run: TransferRun | null = null;
+    const listeners = new Set<() => void>();
+    const cancel = vi.fn(async () => {});
+    return {
+      source: {
+        current: () => run,
+        subscribe: (l: () => void) => {
+          listeners.add(l);
+          return () => void listeners.delete(l);
+        },
+        cancel,
+      },
+      cancel,
+      set(next: Partial<TransferRun>) {
+        run = {
+          id: "run-1",
+          kind: "import",
+          porter: "acme.tool/csv",
+          request: {
+            porter: {
+              key: "acme.tool/csv",
+              extId: "acme.tool",
+              title: "CSV",
+              input: "file",
+            },
+          },
+          phase: "running",
+          fraction: 0.25,
+          message: "reading",
+          startedAt: 1,
+          ...next,
+        } as TransferRun;
+        for (const l of [...listeners]) l();
+      },
+    };
+  }
+
+  it("形式名・進捗・メッセージ・[キャンセル] が出る。押すと実行側へ渡り、Python の cancelJob は呼ばない", async () => {
+    const tr = transferSource();
+    const s = await setup({ entries: [], transfer: tr.source });
+    tr.set({});
+    await flush();
+    const row = s.root.querySelector<HTMLElement>(".job-row");
+    expect(row?.dataset.kind).toBe("transfer");
+    expect(row?.querySelector(".job-method")?.textContent).toBe("CSV");
+    expect(row?.querySelector(".job-message")?.textContent).toBe("reading");
+    expect(row?.querySelector("progress")?.getAttribute("value")).toBe("0.25");
+    // 取り込み中は、編集できない理由を行に出す
+    expect(row?.querySelector(".job-blocked")?.textContent).toBe(
+      t("transfer.status.editBlocked"),
+    );
+    button(row as HTMLElement, t("jobs.cancel"))?.click();
+    expect(tr.cancel).toHaveBeenCalledTimes(1);
+    expect(s.fake.calls.filter((c) => c.name === "cancelJob")).toEqual([]);
+    s.reg.dispose();
+  });
+
+  it("キャンセル中は、押せず「キャンセル中…」。打ち切りは文で出る", async () => {
+    const tr = transferSource();
+    const s = await setup({ entries: [], transfer: tr.source });
+    tr.set({ phase: "cancelling" });
+    await flush();
+    const cancelling = button(
+      s.root.querySelector(".job-row") as HTMLElement,
+      t("transfer.cancelling"),
+    ) as HTMLButtonElement;
+    expect(cancelling.disabled).toBe(true);
+    tr.set({ phase: "aborted" });
+    await flush();
+    const row = s.root.querySelector(".job-row") as HTMLElement;
+    expect(row.querySelector(".job-phase")?.textContent).toBe(
+      t("transfer.report.aborted"),
+    );
+    expect(button(row, t("jobs.cancel"))).toBeUndefined();
     s.reg.dispose();
   });
 });

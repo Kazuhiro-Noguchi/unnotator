@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 import { render } from "solid-js/web";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { ctx } from "../services";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setLanguage } from "../../i18n";
+import { backstage, ctx } from "../services";
 import { setBackstagePage } from "../ui-state";
 import Backstage from "./Backstage";
-import { provideExportPage } from "./index";
+import { provideExportPage, provideImportPage } from "./index";
 
 let dispose: (() => void) | undefined;
 afterEach(() => {
@@ -89,5 +90,129 @@ describe("Backstage（部品）", () => {
       new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
     );
     expect(onClose).toHaveBeenCalled();
+  });
+});
+
+describe("Backstage（US6。T070）", () => {
+  const runner = {
+    startExport: vi.fn(),
+    startImport: vi.fn(),
+    cancel: vi.fn(),
+    current: () => null,
+    isActive: () => false,
+    subscribe: () => () => {},
+  };
+  const porters = { entries: () => [], subscribe: () => () => {} };
+
+  function provideEmpty() {
+    const openExtensions = vi.fn();
+    provideExportPage({
+      porters,
+      runner,
+      selectedAssetIds: () => [],
+      labels: () => [],
+      pickLocation: vi.fn(),
+      confirm: vi.fn(),
+      openExtensions,
+      onReport: vi.fn(),
+    });
+    provideImportPage({
+      porters,
+      runner,
+      pickLocation: vi.fn(),
+      openExtensions,
+      onReport: vi.fn(),
+    });
+    return openExtensions;
+  }
+  beforeEach(() => setLanguage("ja"));
+  afterEach(() => {
+    setLanguage("en");
+    provideExportPage(null);
+    provideImportPage(null);
+  });
+
+  it("戻る（閉じるボタン）で閉じる", () => {
+    const { onClose } = mount();
+    document.querySelector<HTMLButtonElement>(".dialog-header button")?.click();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("プロジェクトが無いとき、取り込み・書き出しは、それぞれ理由つきで押せない（FR-004）", () => {
+    mount();
+    const [, imp, exp] = tabs();
+    expect(imp?.disabled).toBe(true);
+    expect(exp?.disabled).toBe(true);
+    expect(imp?.title).toMatch(/プロジェクト/);
+    expect(exp?.title).toMatch(/プロジェクト/);
+    expect(document.querySelectorAll(".backstage-reason")).toHaveLength(2);
+    imp?.click();
+    expect(tabs()[0]?.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it.each([["import"], ["export"]])(
+    "形式が 0 件のとき、%s のタブは案内と拡張機能への導線を出す（FR-007）",
+    (page) => {
+      const openExtensions = provideEmpty();
+      ctx.set("projectOpen", true);
+      setBackstagePage(page);
+      mount();
+      expect(document.querySelector(".transfer-empty")).not.toBeNull();
+      document
+        .querySelector<HTMLButtonElement>(".transfer-open-extensions")
+        ?.click();
+      expect(openExtensions).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("試験用のタブを登録すると、コアを変えずに order 順に並び、押すと中身が出る。外すと消える", () => {
+    ctx.set("projectOpen", true);
+    const handle = backstage.register({
+      id: "t-theme",
+      title: { ja: "テーマ", en: "Themes" },
+      icon: "$(file)",
+      order: 15,
+      page: () => <p class="t-theme-body">body</p>,
+      source: "test",
+    });
+    try {
+      mount();
+      expect(tabs().map((b) => b.textContent?.trim())).toEqual([
+        "ホーム",
+        "取り込み",
+        "テーマ",
+        "書き出し",
+      ]);
+      tabs()[2]?.click();
+      expect(document.querySelector(".t-theme-body")).not.toBeNull();
+    } finally {
+      handle.dispose();
+    }
+    expect(tabs().map((b) => b.textContent?.trim())).toEqual([
+      "ホーム",
+      "取り込み",
+      "書き出し",
+    ]);
+  });
+
+  it("登録したタブの when が偽なら、その理由つきで押せない", () => {
+    const handle = backstage.register({
+      id: "t-needs",
+      title: { ja: "試験", en: "Test" },
+      icon: "$(file)",
+      order: 30,
+      when: "projectOpen",
+      reason: { ja: "試験の理由", en: "test reason" },
+      page: () => null,
+      source: "test",
+    });
+    try {
+      mount();
+      const tab = tabs().find((b) => b.textContent?.includes("試験"));
+      expect(tab?.disabled).toBe(true);
+      expect(tab?.title).toBe("試験の理由");
+    } finally {
+      handle.dispose();
+    }
   });
 });

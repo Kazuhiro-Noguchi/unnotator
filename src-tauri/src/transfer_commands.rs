@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -112,8 +113,38 @@ pub struct TransferLock {
     pub owner: Option<String>,
 }
 
+/// 失敗の理由コード（`message` の JSON の `reason`。読めなければ `code`）。
+fn reason_of(error: &IpcError) -> String {
+    serde_json::from_str::<serde_json::Value>(&error.message)
+        .ok()
+        .and_then(|v| v.get("reason").and_then(|r| r.as_str()).map(str::to_owned))
+        .unwrap_or_else(|| error.code.clone())
+}
+
+/// 失敗を debug で残す。拡張機能・porter・セッションと、理由コード・所要時間だけ（中身・パスは出さない）。
+/// `permission_denied` のときは、どの権限かも付ける。
+#[allow(clippy::too_many_arguments)]
+fn log_failure(
+    op: &'static str,
+    ext_id: &str,
+    porter: &str,
+    session: &str,
+    permission: &str,
+    started: Instant,
+    error: &IpcError,
+) {
+    let elapsed_ms = started.elapsed().as_millis();
+    let reason = reason_of(error);
+    if error.code == "permission_denied" {
+        tracing::debug!(extension = %ext_id, porter = %porter, session = %session, op, code = %error.code, reason = %reason, permission = %permission, elapsed_ms, "権限がなく拒否した");
+    } else {
+        tracing::debug!(extension = %ext_id, porter = %porter, session = %session, op, code = %error.code, reason = %reason, elapsed_ms, "失敗した");
+    }
+}
+
 struct ExportSession {
     owner: String,
+    porter: String,
     stage: ExportStage,
     replace: bool,
 }
@@ -122,6 +153,7 @@ type SessionSlot = Arc<Mutex<Option<ExportSession>>>;
 
 struct ImportInputSession {
     owner: String,
+    porter: String,
     input: ImportSession,
 }
 
@@ -149,6 +181,7 @@ fn require_owner(owner: &str, ext_id: &str) -> Result<(), IpcError> {
     if owner == ext_id {
         Ok(())
     } else {
+        tracing::debug!(extension = %ext_id, owner = %owner, "持ち主でない呼び出しを not_open で拒否した");
         Err(not_open_session())
     }
 }
@@ -165,6 +198,35 @@ impl TransferState {
 
     /// 書き出しの一時の場所を作る。`location` は出力先（ファイル形式はファイル、フォルダ形式はフォルダ）。
     pub fn export_open(
+        &self,
+        rt: &ExtensionRuntime,
+        ext_id: &str,
+        porter_id: &str,
+        location: &str,
+        output: ExportOutput,
+        overwrite_confirmed: bool,
+    ) -> Result<String, IpcError> {
+        let started = Instant::now();
+        let result =
+            self.export_open_inner(rt, ext_id, porter_id, location, output, overwrite_confirmed);
+        match &result {
+            Ok(id) => {
+                tracing::debug!(extension = %ext_id, porter = %porter_id, session = %id, op = "export_open", replace = overwrite_confirmed, elapsed_ms = started.elapsed().as_millis(), "書き出しを開く処理が成功した")
+            }
+            Err(e) => log_failure(
+                "export_open",
+                ext_id,
+                porter_id,
+                "-",
+                "fs.export",
+                started,
+                e,
+            ),
+        }
+        result
+    }
+
+    fn export_open_inner(
         &self,
         rt: &ExtensionRuntime,
         ext_id: &str,
@@ -199,6 +261,7 @@ impl TransferState {
             id.clone(),
             Arc::new(Mutex::new(Some(ExportSession {
                 owner: ext_id.to_owned(),
+                porter: porter_id.to_owned(),
                 stage,
                 replace: overwrite_confirmed,
             }))),
@@ -215,9 +278,40 @@ impl TransferState {
         rel_path: &str,
         bytes: &[u8],
     ) -> Result<(), IpcError> {
+        let started = Instant::now();
+        let mut porter = String::from("-");
+        let result =
+            self.export_write_file_inner(rt, ext_id, session, rel_path, bytes, &mut porter);
+        match &result {
+            Ok(()) => {
+                tracing::trace!(extension = %ext_id, porter = %porter, session = %session, op = "export_write_file", bytes = bytes.len(), elapsed_ms = started.elapsed().as_millis(), "書き出しの 1 ファイルを書いた")
+            }
+            Err(e) => log_failure(
+                "export_write_file",
+                ext_id,
+                &porter,
+                session,
+                "fs.export",
+                started,
+                e,
+            ),
+        }
+        result
+    }
+
+    fn export_write_file_inner(
+        &self,
+        rt: &ExtensionRuntime,
+        ext_id: &str,
+        session: &str,
+        rel_path: &str,
+        bytes: &[u8],
+        porter: &mut String,
+    ) -> Result<(), IpcError> {
         let slot = self.slot(session)?;
         let mut guard = slot.lock().map_err(lock_err)?;
         let s = guard.as_mut().ok_or_else(not_open_session)?;
+        porter.clone_from(&s.porter);
         require_owner(&s.owner, ext_id)?;
         ext_require_permission(rt, &s.owner, "fs.export")?;
         s.stage.write_file(rel_path, bytes)?;
@@ -231,11 +325,43 @@ impl TransferState {
         ext_id: &str,
         session: &str,
     ) -> Result<ExportDone, IpcError> {
+        let started = Instant::now();
+        let mut porter = String::from("-");
+        let result = self.export_finish_inner(rt, ext_id, session, &mut porter);
+        match &result {
+            Ok(done) => {
+                tracing::debug!(extension = %ext_id, porter = %porter, session = %session, op = "export_finish", files = done.files, bytes = done.bytes, elapsed_ms = started.elapsed().as_millis(), "書き出しを確定した")
+            }
+            Err(e) => {
+                log_failure(
+                    "export_finish",
+                    ext_id,
+                    &porter,
+                    session,
+                    "fs.export",
+                    started,
+                    e,
+                );
+                tracing::debug!(extension = %ext_id, porter = %porter, session = %session, "書き出しの一時の場所を捨てた（確定に失敗）");
+            }
+        }
+        result
+    }
+
+    fn export_finish_inner(
+        &self,
+        rt: &ExtensionRuntime,
+        ext_id: &str,
+        session: &str,
+        porter: &mut String,
+    ) -> Result<ExportDone, IpcError> {
         let slot = self.slot(session)?;
         let taken = {
             let mut guard = slot.lock().map_err(lock_err)?;
             // 持ち主でない呼び出しは、セッションに触れずに拒否する
-            require_owner(&guard.as_ref().ok_or_else(not_open_session)?.owner, ext_id)?;
+            let owned = guard.as_ref().ok_or_else(not_open_session)?;
+            porter.clone_from(&owned.porter);
+            require_owner(&owned.owner, ext_id)?;
             guard.take()
         };
         self.exports.lock().map_err(lock_err)?.remove(session);
@@ -253,9 +379,37 @@ impl TransferState {
     /// 一時の場所を消す。持ち主だけが中止できる（持ち主でなければ `not_open`、何も消さない）。
     /// 持ち主が中止し直しても、開いていなければ `not_open` になる。
     pub fn export_abort(&self, ext_id: &str, session: &str) -> Result<(), IpcError> {
+        let started = Instant::now();
+        let mut porter = String::from("-");
+        let result = self.export_abort_inner(ext_id, session, &mut porter);
+        match &result {
+            Ok(()) => {
+                tracing::debug!(extension = %ext_id, porter = %porter, session = %session, op = "export_abort", elapsed_ms = started.elapsed().as_millis(), "書き出しを中止した")
+            }
+            Err(e) => log_failure(
+                "export_abort",
+                ext_id,
+                &porter,
+                session,
+                "fs.export",
+                started,
+                e,
+            ),
+        }
+        result
+    }
+
+    fn export_abort_inner(
+        &self,
+        ext_id: &str,
+        session: &str,
+        porter: &mut String,
+    ) -> Result<(), IpcError> {
         let slot = self.slot(session)?;
         let mut guard = slot.lock().map_err(lock_err)?;
-        require_owner(&guard.as_ref().ok_or_else(not_open_session)?.owner, ext_id)?;
+        let owned = guard.as_ref().ok_or_else(not_open_session)?;
+        porter.clone_from(&owned.porter);
+        require_owner(&owned.owner, ext_id)?;
         guard.take(); // Drop が一時の場所を消す
         drop(guard);
         self.exports.lock().map_err(lock_err)?.remove(session);
@@ -281,6 +435,33 @@ impl TransferState {
         location: &str,
         input: ImportInput,
     ) -> Result<ImportOpened, IpcError> {
+        let started = Instant::now();
+        let result = self.import_open_inner(rt, ext_id, porter_id, location, input);
+        match &result {
+            Ok(opened) => {
+                tracing::debug!(extension = %ext_id, porter = %porter_id, session = %opened.session, op = "import_open", entries = opened.entries.len(), elapsed_ms = started.elapsed().as_millis(), "取り込みの入力を開く処理が成功した")
+            }
+            Err(e) => log_failure(
+                "import_open",
+                ext_id,
+                porter_id,
+                "-",
+                "fs.import",
+                started,
+                e,
+            ),
+        }
+        result
+    }
+
+    fn import_open_inner(
+        &self,
+        rt: &ExtensionRuntime,
+        ext_id: &str,
+        porter_id: &str,
+        location: &str,
+        input: ImportInput,
+    ) -> Result<ImportOpened, IpcError> {
         ext_require_permission(rt, ext_id, "fs.import")?;
         let form = match input {
             ImportInput::File => ImportForm::File,
@@ -298,6 +479,7 @@ impl TransferState {
             id.clone(),
             Arc::new(Mutex::new(Some(ImportInputSession {
                 owner: ext_id.to_owned(),
+                porter: porter_id.to_owned(),
                 input: session,
             }))),
         );
@@ -315,9 +497,38 @@ impl TransferState {
         session: &str,
         rel_path: Option<&str>,
     ) -> Result<Vec<u8>, IpcError> {
+        let started = Instant::now();
+        let mut porter = String::from("-");
+        let result = self.import_read_file_inner(rt, ext_id, session, rel_path, &mut porter);
+        match &result {
+            Ok(data) => {
+                tracing::trace!(extension = %ext_id, porter = %porter, session = %session, op = "import_read_file", bytes = data.len(), elapsed_ms = started.elapsed().as_millis(), "取り込みの入力を読んだ")
+            }
+            Err(e) => log_failure(
+                "import_read_file",
+                ext_id,
+                &porter,
+                session,
+                "fs.import",
+                started,
+                e,
+            ),
+        }
+        result
+    }
+
+    fn import_read_file_inner(
+        &self,
+        rt: &ExtensionRuntime,
+        ext_id: &str,
+        session: &str,
+        rel_path: Option<&str>,
+        porter: &mut String,
+    ) -> Result<Vec<u8>, IpcError> {
         let slot = self.import_slot(session)?;
         let mut guard = slot.lock().map_err(lock_err)?;
         let s = guard.as_mut().ok_or_else(not_open_session)?;
+        porter.clone_from(&s.porter);
         require_owner(&s.owner, ext_id)?;
         ext_require_permission(rt, &s.owner, "fs.import")?;
         Ok(s.input.read_file(rel_path)?)
@@ -325,9 +536,37 @@ impl TransferState {
 
     /// 入力を閉じる。持ち主だけが閉じられる（持ち主でなければ `not_open`、何も閉じない）。
     pub fn import_close(&self, ext_id: &str, session: &str) -> Result<(), IpcError> {
+        let started = Instant::now();
+        let mut porter = String::from("-");
+        let result = self.import_close_inner(ext_id, session, &mut porter);
+        match &result {
+            Ok(()) => {
+                tracing::debug!(extension = %ext_id, porter = %porter, session = %session, op = "import_close", elapsed_ms = started.elapsed().as_millis(), "取り込みの入力を閉じた")
+            }
+            Err(e) => log_failure(
+                "import_close",
+                ext_id,
+                &porter,
+                session,
+                "fs.import",
+                started,
+                e,
+            ),
+        }
+        result
+    }
+
+    fn import_close_inner(
+        &self,
+        ext_id: &str,
+        session: &str,
+        porter: &mut String,
+    ) -> Result<(), IpcError> {
         let slot = self.import_slot(session)?;
         let mut guard = slot.lock().map_err(lock_err)?;
-        require_owner(&guard.as_ref().ok_or_else(not_open_session)?.owner, ext_id)?;
+        let owned = guard.as_ref().ok_or_else(not_open_session)?;
+        porter.clone_from(&owned.porter);
+        require_owner(&owned.owner, ext_id)?;
         guard.take();
         drop(guard);
         self.imports.lock().map_err(lock_err)?.remove(session);
@@ -361,8 +600,24 @@ pub fn import_stage_begin(
     ext_id: &str,
     label: &str,
 ) -> Result<String, IpcError> {
-    ext_require_permission(rt, ext_id, "project.write")?;
-    with_store(project, |store| store.begin_import(ext_id, label))
+    let started = Instant::now();
+    let result = ext_require_permission(rt, ext_id, "project.write")
+        .and_then(|()| with_store(project, |store| store.begin_import(ext_id, label)));
+    match &result {
+        Ok(stage) => {
+            tracing::debug!(extension = %ext_id, porter = "-", session = %stage, op = "import_stage_begin", elapsed_ms = started.elapsed().as_millis(), "取り込みの作業場を開いた")
+        }
+        Err(e) => log_failure(
+            "import_stage_begin",
+            ext_id,
+            "-",
+            "-",
+            "project.write",
+            started,
+            e,
+        ),
+    }
+    result
 }
 
 pub fn import_stage_append(
@@ -371,14 +626,37 @@ pub fn import_stage_append(
     stage: &str,
     commands: Vec<Command>,
 ) -> Result<usize, IpcError> {
-    let owner = stage_owner(project)?;
-    ext_require_permission(rt, &owner, "project.write")?;
-    // 1 件ずつ門を通し、`source` を持ち主の ID に固定する
-    let mut checked = Vec::with_capacity(commands.len());
-    for command in commands {
-        checked.push(authorize_command(rt, &owner, command)?);
+    let started = Instant::now();
+    let count = commands.len();
+    let mut owner = String::from("-");
+    let result = (|| {
+        owner = stage_owner(project)?;
+        ext_require_permission(rt, &owner, "project.write")?;
+        // 1 件ずつ門を通し、`source` を持ち主の ID に固定する
+        let mut checked = Vec::with_capacity(commands.len());
+        for command in commands {
+            checked.push(authorize_command(rt, &owner, command)?);
+        }
+        with_store(project, |store| store.append_import(stage, checked))
+    })();
+    match &result {
+        Ok(total) => {
+            tracing::debug!(extension = %owner, porter = "-", session = %stage, op = "import_stage_append", appended = count, staged = *total, elapsed_ms = started.elapsed().as_millis(), "作業場へコマンドを足した")
+        }
+        Err(e) => {
+            log_failure(
+                "import_stage_append",
+                &owner,
+                "-",
+                stage,
+                "project.write",
+                started,
+                e,
+            );
+            tracing::debug!(extension = %owner, session = %stage, appended = count, "足そうとした件数（失敗）");
+        }
     }
-    with_store(project, |store| store.append_import(stage, checked))
+    result
 }
 
 pub fn import_stage_commit(
@@ -386,9 +664,31 @@ pub fn import_stage_commit(
     project: &ProjectState,
     stage: &str,
 ) -> Result<ChangeSet, IpcError> {
-    let owner = stage_owner(project)?;
-    ext_require_permission(rt, &owner, "project.write")?;
-    with_store(project, |store| store.commit_import(stage))
+    let started = Instant::now();
+    let mut owner = String::from("-");
+    let result = (|| {
+        owner = stage_owner(project)?;
+        ext_require_permission(rt, &owner, "project.write")?;
+        with_store(project, |store| store.commit_import(stage))
+    })();
+    match &result {
+        Ok(changes) => {
+            tracing::debug!(extension = %owner, porter = "-", session = %stage, op = "import_stage_commit", changes = changes.changes.len(), assets = changes.asset_ids.len(), elapsed_ms = started.elapsed().as_millis(), "取り込みを確定した")
+        }
+        Err(e) => {
+            log_failure(
+                "import_stage_commit",
+                &owner,
+                "-",
+                stage,
+                "project.write",
+                started,
+                e,
+            );
+            tracing::debug!(extension = %owner, session = %stage, "確定に失敗した。作業場は捨てられる");
+        }
+    }
+    result
 }
 
 /// 捨てる。冪等。捨てる側は、権限が外れていても通す（後片付けを止めない）。
@@ -397,13 +697,30 @@ pub fn import_stage_abort(
     project: &ProjectState,
     stage: &str,
 ) -> Result<(), IpcError> {
-    match with_store(project, |store| {
+    let started = Instant::now();
+    let owner = current_lock(project).unwrap_or_else(|| "-".to_owned());
+    let result = match with_store(project, |store| {
         store.abort_import(stage);
         Ok(())
     }) {
         Err(error) if error.code == "not_open" => Ok(()),
         other => other,
+    };
+    match &result {
+        Ok(()) => {
+            tracing::debug!(extension = %owner, porter = "-", session = %stage, op = "import_stage_abort", elapsed_ms = started.elapsed().as_millis(), "取り込みの作業場を捨てた")
+        }
+        Err(e) => log_failure(
+            "import_stage_abort",
+            &owner,
+            "-",
+            stage,
+            "project.write",
+            started,
+            e,
+        ),
     }
+    result
 }
 
 /// Tauri のコマンド。
@@ -423,6 +740,7 @@ pub mod ipc {
     /// 編集の抑止の変化を画面へ伝える。
     fn emit_lock(app: &tauri::AppHandle, project: &ProjectState) {
         let owner = current_lock(project);
+        tracing::debug!(locked = owner.is_some(), extension = %owner.as_deref().unwrap_or("-"), "編集の抑止が変わった");
         let event = TransferLock {
             locked: owner.is_some(),
             owner,
@@ -438,7 +756,21 @@ pub mod ipc {
         project: tauri::State<'_, ProjectState>,
         scope: TransferScope,
     ) -> Result<ResolvedScope, IpcError> {
-        with_store(&project, |store| store.resolve_scope(&scope))
+        let started = std::time::Instant::now();
+        let result = with_store(&project, |store| store.resolve_scope(&scope));
+        match &result {
+            Ok(r) => tracing::debug!(
+                op = "transfer_resolve_scope",
+                assets = r.asset_ids.len(),
+                truncated = r.truncated,
+                elapsed_ms = started.elapsed().as_millis(),
+                "対象の範囲を解いた"
+            ),
+            Err(e) => {
+                tracing::debug!(op = "transfer_resolve_scope", code = %e.code, reason = %super::reason_of(e), elapsed_ms = started.elapsed().as_millis(), "対象の範囲を解けなかった")
+            }
+        }
+        result
     }
 
     #[tauri::command(async)]
@@ -447,7 +779,20 @@ pub mod ipc {
         project: tauri::State<'_, ProjectState>,
         scope: TransferScope,
     ) -> Result<Vec<TypeCount>, IpcError> {
-        with_store(&project, |store| store.type_counts(&scope))
+        let started = std::time::Instant::now();
+        let result = with_store(&project, |store| store.type_counts(&scope));
+        match &result {
+            Ok(r) => tracing::debug!(
+                op = "transfer_type_counts",
+                types = r.len(),
+                elapsed_ms = started.elapsed().as_millis(),
+                "種別ごとの件数を数えた"
+            ),
+            Err(e) => {
+                tracing::debug!(op = "transfer_type_counts", code = %e.code, reason = %super::reason_of(e), elapsed_ms = started.elapsed().as_millis(), "種別ごとの件数を数えられなかった")
+            }
+        }
+        result
     }
 
     #[tauri::command(async)]

@@ -102,6 +102,15 @@ impl From<PathReason> for TransferError {
     }
 }
 
+/// 失敗を debug で残す。理由コードと、上限なら上限の名前だけ（パス・中身は出さない）。
+fn log_rejected(op: &'static str, session: &str, error: &TransferError) {
+    if let TransferError::LimitExceeded(limit) = error {
+        tracing::debug!(session = %session, op, reason = %error.code(), limit = %limit, "上限に達して拒否した");
+    } else {
+        tracing::debug!(session = %session, op, reason = %error.code(), "拒否した");
+    }
+}
+
 const RESERVED: &[&str] = &["CON", "PRN", "AUX", "NUL"];
 
 fn is_reserved(component: &str) -> bool {
@@ -217,6 +226,14 @@ impl ScopedRoot {
     /// 相対パスを検査して、根の下の絶対パスにする（まだ無くてもよい）。
     /// 既存のシンボリックリンク（Windows ではジャンクションも）を通る指定は拒否する。
     pub fn resolve(&self, rel: &str) -> Result<PathBuf, PathReason> {
+        let result = self.resolve_inner(rel);
+        if let Err(reason) = &result {
+            tracing::debug!(reason = %reason.code(), rel_bytes = rel.len(), "相対パスを拒否した");
+        }
+        result
+    }
+
+    fn resolve_inner(&self, rel: &str) -> Result<PathBuf, PathReason> {
         let parts = check_relative(rel)?;
         let mut current = self.root.clone();
         let mut exists = true;
@@ -282,6 +299,14 @@ impl ExportStage {
     /// 一時の場所を作る。`dest` は出力先（ファイル形式はファイルのパス、フォルダ形式はフォルダのパス）。
     /// 一時の場所は `<名前>.unno-partial-<session>`（出力先の兄弟）。
     pub fn begin(dest: &Path, form: ExportForm, session: &str) -> Result<Self, TransferError> {
+        let result = Self::begin_inner(dest, form, session);
+        if let Err(error) = &result {
+            log_rejected("begin", session, error);
+        }
+        result
+    }
+
+    fn begin_inner(dest: &Path, form: ExportForm, session: &str) -> Result<Self, TransferError> {
         if !valid_session(session) {
             return Err(TransferError::InvalidSession);
         }
@@ -335,6 +360,21 @@ impl ExportStage {
 
     /// 一時の場所へ書く。`rel` は検査を通す。ファイル形式は、出力先のファイル名だけを許す。
     pub fn write_file(&mut self, rel: &str, content: &[u8]) -> Result<(), TransferError> {
+        let result = self.write_file_inner(rel, content);
+        match &result {
+            Ok(()) => tracing::trace!(
+                session = %self.session,
+                bytes = content.len(),
+                total_bytes = self.bytes,
+                total_files = self.files,
+                "一時の場所へ書いた"
+            ),
+            Err(error) => log_rejected("write_file", &self.session, error),
+        }
+        result
+    }
+
+    fn write_file_inner(&mut self, rel: &str, content: &[u8]) -> Result<(), TransferError> {
         let len = content.len() as u64;
         let target = match (&self.form, &self.scope) {
             (ExportForm::File, _) => {
@@ -371,6 +411,18 @@ impl ExportStage {
     /// 出力先へ確定する。出力先がすでにあるときは、`replace` が真のときだけ置き換える。
     /// 失敗しても、一時の場所は消える（出力先は元のまま）。
     pub fn commit(self, replace: bool) -> Result<(), TransferError> {
+        let session = self.session.clone();
+        let (files, bytes) = (self.files, self.bytes);
+        tracing::debug!(session = %session, files, bytes, replace, "書き出しの確定を始めた");
+        let result = self.commit_inner(replace);
+        match &result {
+            Ok(()) => tracing::debug!(session = %session, files, bytes, "書き出しを確定した"),
+            Err(error) => log_rejected("commit", &session, error),
+        }
+        result
+    }
+
+    fn commit_inner(self, replace: bool) -> Result<(), TransferError> {
         if self.form == ExportForm::File && !self.wrote_file {
             return Err(TransferError::NothingWritten);
         }
@@ -391,9 +443,11 @@ impl ExportStage {
                     let backup = self
                         .partial
                         .with_file_name(format!("{}.unno-old-{}", self.name, self.session));
+                    tracing::debug!(session = %self.session, "既存の出力先を退避して置き換える");
                     fs::rename(&self.dest, &backup)?;
                     if let Err(e) = fs::rename(&self.partial, &self.dest) {
                         // 元に戻す
+                        tracing::debug!(session = %self.session, "置き換えに失敗したので、元へ巻き戻す");
                         if let Err(restore) = fs::rename(&backup, &self.dest) {
                             tracing::error!(%restore, "出力先を元に戻せませんでした");
                         }
@@ -415,6 +469,7 @@ impl ExportStage {
 
     /// 書いたものを捨てる（`Drop` と同じ）。
     pub fn abort(self) {
+        tracing::debug!(session = %self.session, files = self.files, bytes = self.bytes, "書き出しを捨てた");
         drop(self);
     }
 }
@@ -498,6 +553,21 @@ impl ImportSession {
         form: ImportForm,
         max_entries: usize,
     ) -> Result<Self, TransferError> {
+        let result = Self::open_inner(location, form, max_entries);
+        match &result {
+            Ok(session) => {
+                tracing::debug!(entries = session.entries.len(), "取り込みの入力を開いた")
+            }
+            Err(error) => log_rejected("open", "-", error),
+        }
+        result
+    }
+
+    fn open_inner(
+        location: &Path,
+        form: ImportForm,
+        max_entries: usize,
+    ) -> Result<Self, TransferError> {
         let canonical = location.canonicalize()?;
         let meta = fs::metadata(&canonical)?;
         match form {
@@ -557,6 +627,17 @@ impl ImportSession {
 
     /// 読む。`rel` を省略できるのは、ファイル形式だけ（入力そのもの）。失敗した読み込みは数えない。
     pub fn read_file(&mut self, rel: Option<&str>) -> Result<Vec<u8>, TransferError> {
+        let result = self.read_file_inner(rel);
+        match &result {
+            Ok(data) => {
+                tracing::trace!(bytes = data.len(), total_bytes = self.bytes, "入力を読んだ")
+            }
+            Err(error) => log_rejected("read_file", "-", error),
+        }
+        result
+    }
+
+    fn read_file_inner(&mut self, rel: Option<&str>) -> Result<Vec<u8>, TransferError> {
         let path = match (self.form, &self.file, &self.scope, rel) {
             (ImportForm::File, Some(file), _, None) => file.clone(),
             (ImportForm::File, Some(file), _, Some(rel)) => {

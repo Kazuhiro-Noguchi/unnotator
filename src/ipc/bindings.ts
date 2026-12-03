@@ -13,6 +13,11 @@ export const commands = {
 	 *  計測用の出力が書けなくてもアプリは止めない。
 	 */
 	reportReady: (options?: InvokeOptions) => __TAURI_INVOKE<void>("report_ready", undefined, options),
+	/**
+	 *  画面の起動エラー（モジュールの読み込みの失敗・捕まえていない例外）を、アプリのログへ出す。
+	 *  モジュールの外の通常のスクリプト（`src/public/boot-error.js`）から呼ばれる。ログは「出力」と、`UNNOTATOR_LOG` の端末に出る。
+	 */
+	reportFrontendError: (kind: string, message: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("report_frontend_error", { kind, message }, options),
 	/**  診断の結果を受け取る（診断を求められたときだけ受け付ける）。 */
 	reportSelftest: (report: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("report_selftest", { report }, options),
 	extensionInstall: (path: string, expectedDigest: string, confirmedPublisher: boolean, options?: InvokeOptions) => __TAURI_INVOKE<InstallOutcomeDto>("extension_install", { path, expectedDigest, confirmedPublisher }, options),

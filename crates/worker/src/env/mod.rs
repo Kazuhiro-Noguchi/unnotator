@@ -207,8 +207,14 @@ fn digest(bytes: &[u8]) -> String {
 
 fn write_marker(plan: &EnvPlan, uv: &Path, python: &Path, python_version: &str) {
     let lock = fs::read(plan.project_dir.join("uv.lock")).map(|b| digest(&b)).unwrap_or_else(|_| "none".to_owned());
-    let uv_version = Command::new(uv)
-        .arg("--version")
+    let mut version_command = Command::new(uv);
+    version_command.arg("--version");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        version_command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW（コンソールを出さない）
+    }
+    let uv_version = version_command
         .output()
         .ok()
         .and_then(|o| String::from_utf8(o.stdout).ok())

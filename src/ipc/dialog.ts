@@ -22,3 +22,11 @@ export const saveFileDialog = (options: {
   title: string;
   filters: { name: string; extensions: string[] }[];
 }): Promise<string | null> => save(options);
+
+/** 取り込むファイルを 1 つ選ぶ。キャンセルは null。 */
+export const openFileDialog = (options: {
+  directory: false;
+  multiple: false;
+  title: string;
+  filters: { name: string; extensions: string[] }[];
+}): Promise<string | null> => open(options);

@@ -253,3 +253,70 @@ describe("進捗", () => {
     ]);
   });
 });
+
+describe("取り込みの作業場への振り分け（T041）", () => {
+  const staging = () => ({
+    begin: vi.fn(),
+    finish: vi.fn(async () => {}),
+    discard: vi.fn(),
+  });
+  const withStage = (signal: AbortSignal) => ({
+    ...importRequest(signal),
+    stage: "stage-1",
+  });
+
+  it("stage があれば、実行の前に振り分けを始め、成功したら送り切る", async () => {
+    const s = staging();
+    const { host } = setup({
+      staging: s,
+      background: async () => ({
+        call: vi.fn(async () => ({ created: 1, skipped: [] })),
+      }),
+    });
+    await host.runImport(withStage(new AbortController().signal));
+    expect(s.begin).toHaveBeenCalledWith(EXT, "stage-1");
+    expect(s.finish).toHaveBeenCalledWith(EXT);
+    expect(s.discard).not.toHaveBeenCalled();
+  });
+
+  it("拡張機能の失敗・送り切れない失敗では、捨てる", async () => {
+    const s = staging();
+    const failing = setup({
+      staging: s,
+      background: async () => ({
+        call: vi.fn(async () => {
+          throw new ChannelError("Internal", "boom");
+        }),
+      }),
+    });
+    await expect(
+      failing.host.runImport(withStage(new AbortController().signal)),
+    ).rejects.toBeDefined();
+    expect(s.discard).toHaveBeenCalledWith(EXT);
+
+    const s2 = staging();
+    s2.finish.mockRejectedValueOnce(new Error("limit"));
+    const { host } = setup({
+      staging: s2,
+      background: async () => ({
+        call: vi.fn(async () => ({ created: 1, skipped: [] })),
+      }),
+    });
+    await expect(
+      host.runImport(withStage(new AbortController().signal)),
+    ).rejects.toThrow("limit");
+    expect(s2.discard).toHaveBeenCalledWith(EXT);
+  });
+
+  it("stage が無ければ、振り分けない", async () => {
+    const s = staging();
+    const { host } = setup({
+      staging: s,
+      background: async () => ({
+        call: vi.fn(async () => ({ created: 0, skipped: [] })),
+      }),
+    });
+    await host.runImport(importRequest(new AbortController().signal));
+    expect(s.begin).not.toHaveBeenCalled();
+  });
+});

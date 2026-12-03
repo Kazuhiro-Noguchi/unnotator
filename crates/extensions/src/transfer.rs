@@ -26,6 +26,9 @@ pub const MAX_READ_BYTES: u64 = 256 * 1024 * 1024;
 /// 1 回の取り込みの読み込み全体の上限（バイト）。
 pub const MAX_IMPORT_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 
+/// 1 回の取り込みで一覧にできるファイルの数の上限。
+pub const MAX_IMPORT_ENTRIES: usize = 100_000;
+
 /// パスの拒否の理由（`data-model.md`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PathReason {
@@ -422,5 +425,170 @@ impl Drop for ExportStage {
         if let Err(e) = remove_any(&self.partial) {
             tracing::warn!(error = %e, "書き出しの一時の場所を消せませんでした");
         }
+    }
+}
+
+/// 取り込みの入力の形。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportForm {
+    /// 入力は 1 つのファイル。読めるのは、そのファイルだけ。
+    File,
+    /// 入力はフォルダ。配下のファイルを相対パスで読む。
+    Folder,
+}
+
+/// 取り込みの入力 1 回分（読み取り専用）。`ScopedRoot` を通した相対パスでだけ読む。
+#[derive(Debug)]
+pub struct ImportSession {
+    form: ImportForm,
+    /// ファイル形式のときの、入力のファイル（正規化済み）。
+    file: Option<PathBuf>,
+    scope: Option<ScopedRoot>,
+    entries: Vec<String>,
+    bytes: u64,
+    max_bytes: u64,
+}
+
+fn is_regular_file(meta: &fs::Metadata) -> bool {
+    meta.is_file() && !is_link(meta)
+}
+
+/// `dir`（`rel` は根からの相対）の配下の通常のファイルを集める。リンクは辿らず、読めない名前は含めない。
+fn collect_entries(
+    dir: &Path,
+    rel: &str,
+    max: usize,
+    out: &mut Vec<String>,
+) -> Result<(), TransferError> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let rel_path = if rel.is_empty() {
+            name.clone()
+        } else {
+            format!("{rel}/{name}")
+        };
+        let meta = fs::symlink_metadata(entry.path())?;
+        if is_link(&meta) {
+            continue;
+        }
+        if meta.is_dir() {
+            collect_entries(&entry.path(), &rel_path, max, out)?;
+        } else if meta.is_file() && check_relative(&rel_path).is_ok() {
+            if out.len() >= max {
+                return Err(TransferError::LimitExceeded("取り込むファイルの数"));
+            }
+            out.push(rel_path);
+        }
+    }
+    Ok(())
+}
+
+impl ImportSession {
+    /// 入力を開く。`location` は、ファイル形式ならファイル、フォルダ形式ならフォルダ。
+    pub fn open(location: &Path, form: ImportForm) -> Result<Self, TransferError> {
+        Self::open_with_limits(location, form, MAX_IMPORT_ENTRIES)
+    }
+
+    /// `open`。一覧の件数の上限を指定する（試験用）。超えたら、切り詰めずに失敗する。
+    pub fn open_with_limits(
+        location: &Path,
+        form: ImportForm,
+        max_entries: usize,
+    ) -> Result<Self, TransferError> {
+        let canonical = location.canonicalize()?;
+        let meta = fs::metadata(&canonical)?;
+        match form {
+            ImportForm::File => {
+                if !meta.is_file() {
+                    return Err(PathReason::OutsideRoot.into());
+                }
+                let name = canonical
+                    .file_name()
+                    .ok_or(PathReason::EmptyComponent)?
+                    .to_string_lossy()
+                    .into_owned();
+                Ok(Self {
+                    form,
+                    file: Some(canonical),
+                    scope: None,
+                    entries: vec![name],
+                    bytes: 0,
+                    max_bytes: MAX_IMPORT_BYTES,
+                })
+            }
+            ImportForm::Folder => {
+                if !meta.is_dir() {
+                    return Err(PathReason::OutsideRoot.into());
+                }
+                let scope = ScopedRoot::new(&canonical)?;
+                let mut entries = Vec::new();
+                collect_entries(scope.root(), "", max_entries, &mut entries)?;
+                entries.sort();
+                Ok(Self {
+                    form,
+                    file: None,
+                    scope: Some(scope),
+                    entries,
+                    bytes: 0,
+                    max_bytes: MAX_IMPORT_BYTES,
+                })
+            }
+        }
+    }
+
+    /// ファイル形式は入力のファイル名だけ。フォルダ形式は配下の相対パス（`/` 区切り・並べ替え済み）。
+    pub fn entries(&self) -> &[String] {
+        &self.entries
+    }
+
+    /// これまでに読んだ大きさ。
+    pub fn bytes(&self) -> u64 {
+        self.bytes
+    }
+
+    /// 試験用: 読み込み全体の上限を小さくする。
+    #[doc(hidden)]
+    pub fn set_limits_for_test(&mut self, max_bytes: u64) {
+        self.max_bytes = max_bytes;
+    }
+
+    /// 読む。`rel` を省略できるのは、ファイル形式だけ（入力そのもの）。失敗した読み込みは数えない。
+    pub fn read_file(&mut self, rel: Option<&str>) -> Result<Vec<u8>, TransferError> {
+        let path = match (self.form, &self.file, &self.scope, rel) {
+            (ImportForm::File, Some(file), _, None) => file.clone(),
+            (ImportForm::File, Some(file), _, Some(rel)) => {
+                if self.entries.first().map(String::as_str) != Some(rel) {
+                    return Err(PathReason::FileFormNameMismatch.into());
+                }
+                file.clone()
+            }
+            (ImportForm::Folder, _, Some(scope), Some(rel)) => scope.resolve(rel)?,
+            (ImportForm::Folder, _, _, None) => return Err(PathReason::EmptyComponent.into()),
+            _ => return Err(PathReason::OutsideRoot.into()),
+        };
+        let meta = fs::symlink_metadata(&path)?;
+        if !is_regular_file(&meta) {
+            return Err(PathReason::OutsideRoot.into());
+        }
+        let len = meta.len();
+        if len > MAX_READ_BYTES {
+            return Err(TransferError::LimitExceeded("1 回の読み込みの大きさ"));
+        }
+        if self.bytes.saturating_add(len) > self.max_bytes {
+            return Err(TransferError::LimitExceeded(
+                "取り込み全体の読み込みの大きさ",
+            ));
+        }
+        let data = fs::read(&path)?;
+        // 読んでいる間に伸びた分も数える
+        let actual = data.len() as u64;
+        if actual > MAX_READ_BYTES || self.bytes.saturating_add(actual) > self.max_bytes {
+            return Err(TransferError::LimitExceeded("読み込みの大きさ"));
+        }
+        self.bytes += actual;
+        Ok(data)
     }
 }

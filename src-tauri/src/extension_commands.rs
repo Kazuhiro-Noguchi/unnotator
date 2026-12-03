@@ -2803,9 +2803,10 @@ mod tests {
             Command::DeleteAsset {
                 asset_id: asset.clone(),
             },
-            Command::SetAssetNote {
+            Command::RelinkAsset {
                 asset_id: asset.clone(),
-                note: None,
+                root_key: "r".to_owned(),
+                rel_path: "p".to_owned(),
             },
             Command::SyncAssets {
                 added: vec![],
@@ -2822,6 +2823,17 @@ mod tests {
                 "permission_denied"
             );
         }
+        // メモ・属性の設定は、project.write で通る（012 の決定。取り込みが使う）
+        ext_apply(
+            &rt,
+            &project,
+            "com.example.text",
+            Command::SetAssetNote {
+                asset_id: asset.clone(),
+                note: Some("memo".to_owned()),
+            },
+        )
+        .expect("メモは設定できる");
         // 入れ子の Transaction も開かない
         let nested = Command::Transaction {
             commands: vec![Command::Transaction { commands: vec![] }],

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { HostIpc } from "./ipc";
 import { createManifestIndex } from "./manifests";
 import { gateAllowing, setup } from "./test-support";
+import { MAX_TRANSACTION_COMMANDS } from "./write";
 
 const EXT = "com.example.a";
 const manifest = JSON.stringify({
@@ -555,5 +556,183 @@ describe("assets.setMetadata / setStatus", () => {
       call("assets.setStatus", [{ assetId: "a1" }, "done"]),
     ).rejects.toMatchObject({ code: "PermissionDenied" });
     expect(applyCommand).not.toHaveBeenCalled();
+  });
+});
+
+describe("取り込みの作業場への振り分け（T033。FR-030・R3）", () => {
+  const create = (n: number) => [
+    { target: { assetId: "a1" }, type: `${EXT}/rect`, selector: { n } },
+  ];
+  const stageSetup = (ipc: Partial<HostIpc> = {}) => {
+    const importStageAppend = vi.fn(
+      async (_stage: string, cmds: unknown[]) => ({
+        staged: cmds.length,
+      }),
+    );
+    const t = writeSetup({ importStageAppend, ...ipc });
+    const appended = () =>
+      importStageAppend.mock.calls.flatMap((c) => c[1] as Cmd[]);
+    return { ...t, importStageAppend, appended };
+  };
+
+  it("取り込みの実行中の書き込みは、applyCommand ではなく作業場へ送る。実行の前後は今までどおり", async () => {
+    const { api, call, applyCommand, importStageAppend } = stageSetup();
+    await call("annotations.create", create(0));
+    expect(applyCommand).toHaveBeenCalledTimes(1);
+
+    api.importStaging.begin(EXT, "stage-1");
+    const a = (await call("annotations.create", create(1))) as { id: string };
+    await call("relations.create", [
+      { type: `${EXT}/link`, fromId: a.id, toId: "n9" },
+    ]);
+    await api.importStaging.finish(EXT);
+    expect(applyCommand).toHaveBeenCalledTimes(1);
+    expect(importStageAppend).toHaveBeenCalledTimes(1);
+    expect(importStageAppend.mock.calls[0]?.[0]).toBe("stage-1");
+    expect(
+      ((importStageAppend.mock.calls[0]?.[1] ?? []) as Cmd[]).map(
+        (c) => c.kind,
+      ),
+    ).toEqual(["create_annotation", "create_relation"]);
+
+    await call("annotations.create", create(2));
+    expect(applyCommand).toHaveBeenCalledTimes(2);
+  });
+
+  it("1,000 件たまったらすぐ送り、残りは 50 ms で（または finish で）送る", async () => {
+    vi.useFakeTimers();
+    try {
+      const { api, call, importStageAppend, appended } = stageSetup();
+      api.importStaging.begin(EXT, "s");
+      for (let i = 0; i < 999; i++) await call("annotations.create", create(i));
+      expect(importStageAppend).not.toHaveBeenCalled();
+      await call("annotations.create", create(999));
+      expect(importStageAppend).toHaveBeenCalledTimes(1);
+      expect(appended()).toHaveLength(1000);
+
+      await call("annotations.create", create(1000));
+      expect(importStageAppend).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(60);
+      expect(importStageAppend).toHaveBeenCalledTimes(2);
+      expect(appended()).toHaveLength(1001);
+
+      await call("annotations.create", create(1001));
+      await api.importStaging.finish(EXT);
+      expect(appended()).toHaveLength(1002);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("annotations.transaction は作業場に参加する（入れ子にせず、Transaction を作らない）", async () => {
+    const { api, call, applyCommand, appended } = stageSetup();
+    api.importStaging.begin(EXT, "s");
+    await call("annotations.transaction", { op: "begin", label: "inner" });
+    await call("annotations.create", create(1));
+    await call("annotations.create", create(2));
+    await call("annotations.transaction", { op: "commit" });
+    await api.importStaging.finish(EXT);
+    expect(applyCommand).not.toHaveBeenCalled();
+    expect(appended().map((c) => c.kind)).toEqual([
+      "create_annotation",
+      "create_annotation",
+    ]);
+  });
+
+  it("作業場の中の transaction を abort すると、その分だけを作業場へ送らない", async () => {
+    const { api, call, appended } = stageSetup();
+    api.importStaging.begin(EXT, "s");
+    await call("annotations.create", create(0));
+    await call("annotations.transaction", { op: "begin", label: "inner" });
+    await call("annotations.create", create(1));
+    await call("annotations.transaction", { op: "abort" });
+    await call("annotations.create", create(2));
+    await api.importStaging.finish(EXT);
+    expect(
+      appended().map((c) => JSON.parse(String(c.selector_json)).n),
+    ).toEqual([0, 2]);
+  });
+
+  it("annotations.query は取り込み前の状態を返す（作業場の分は見えない。読み取りの経路は変わらない）", async () => {
+    const annotationsQuery = vi.fn(async () => []);
+    const { api, call } = stageSetup({ annotationsQuery });
+    api.importStaging.begin(EXT, "s");
+    await call("annotations.create", create(1));
+    await expect(call("annotations.query", [{}])).resolves.toEqual([]);
+    expect(annotationsQuery).toHaveBeenCalledTimes(1);
+    api.importStaging.discard(EXT);
+  });
+
+  it("作業場の上限などで送れなかったら、書き込みを失敗させ、finish も失敗する", async () => {
+    const importStageAppend = vi.fn(async () => {
+      throw { code: "invalid", message: "staging_limit" };
+    });
+    const { api, call } = stageSetup({ importStageAppend });
+    api.importStaging.begin(EXT, "s");
+    await call("annotations.create", create(1));
+    await expect(api.importStaging.finish(EXT)).rejects.toBeDefined();
+    // 失敗のあとは、作業場への振り分けを続けない
+    const {
+      api: api2,
+      call: call2,
+      applyCommand,
+    } = stageSetup({
+      importStageAppend,
+    });
+    api2.importStaging.begin(EXT, "s");
+    vi.useFakeTimers();
+    try {
+      await call2("annotations.create", create(1));
+      await vi.advanceTimersByTimeAsync(60);
+      // 時間で送った失敗は、次の書き込みで知らされる
+      await expect(
+        call2("annotations.create", create(2)),
+      ).rejects.toBeDefined();
+      expect(applyCommand).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("discard で、送っていない分を捨てる。別の拡張機能の書き込みは巻き込まない", async () => {
+    const { api, call, applyCommand, importStageAppend } = stageSetup();
+    api.importStaging.begin(EXT, "s");
+    await call("annotations.create", create(1));
+    await call("annotations.create", create(2), "com.example.other");
+    expect(applyCommand).toHaveBeenCalledTimes(1);
+    expect((applyCommand.mock.calls[0] as unknown[])[0]).toBe(
+      "com.example.other",
+    );
+    api.importStaging.discard(EXT);
+    await api.importStaging.finish(EXT).catch(() => {});
+    expect(importStageAppend).not.toHaveBeenCalled();
+    await call("annotations.create", create(3));
+    expect(applyCommand).toHaveBeenCalledTimes(2);
+  });
+
+  it("拡張機能が止まったら（closeExtension）、作業場を捨てる", async () => {
+    const { api, call, applyCommand, importStageAppend } = stageSetup();
+    api.importStaging.begin(EXT, "s");
+    await call("annotations.create", create(1));
+    api.closeExtension(EXT);
+    await call("annotations.create", create(2));
+    expect(importStageAppend).not.toHaveBeenCalled();
+    expect(applyCommand).toHaveBeenCalledTimes(1);
+  });
+
+  it("取り込み以外の transaction の溜め（MAX_TRANSACTION_COMMANDS）は、そのまま", async () => {
+    const { call, importStageAppend } = stageSetup();
+    await call("annotations.transaction", { op: "begin", label: "x" });
+    let failure: unknown;
+    for (
+      let i = 0;
+      i < MAX_TRANSACTION_COMMANDS + 1 && failure === undefined;
+      i++
+    )
+      await call("annotations.create", create(i)).catch((e) => {
+        failure = e;
+      });
+    expect(failure).toMatchObject({ code: "ValidationFailed" });
+    expect(importStageAppend).not.toHaveBeenCalled();
   });
 });

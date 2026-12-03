@@ -549,5 +549,20 @@
   "transfer.report.importFailed": "「{title}」の取り込みに失敗しました: {message}",
   "transfer.report.cancelled": "中止しました。",
   "transfer.report.aborted": "応答しないため、打ち切りました。",
-  "transfer.report.skipped": "スキップ（{reason}）: {count} 件"
+  "transfer.report.skipped": "スキップ（{reason}）: {count} 件",
+  "transfer.import.formats": "取り込む形式",
+  "transfer.import.run": "取り込む",
+  "transfer.import.notice": "取り込みが終わるまで、プロジェクトは編集できません。全部成功したときだけ反映され、失敗したときは何も変わりません。反映したあとは、元に戻す（Ctrl+Z）1 回で取り消せます。",
+  "transfer.import.undoHint": "取り込みを取り消すには、元に戻す（Ctrl+Z）を 1 回行います。",
+  "transfer.cancel": "キャンセル",
+  "transfer.reason.noSource": "入力元を指定してください。",
+  "transfer.source.file": "取り込むファイル",
+  "transfer.source.folder": "取り込むフォルダ",
+  "transfer.source.pickFile": "取り込むファイル",
+  "transfer.source.pickFolder": "取り込むフォルダ",
+  "transfer.source.extensions": "対応する拡張子: {list}",
+  "transfer.confirm.leave": "実行中の書き出し・取り込みを中止して、閉じますか？ 取り込みは、何も残りません。",
+  "transfer.confirm.saveDuringExport": "書き出しの実行中です。いま保存しますか？ 書き出しは続きます。",
+  "transfer.status.importing": "取り込み中",
+  "transfer.status.editBlocked": "取り込みが終わるまで編集できません。"
 }

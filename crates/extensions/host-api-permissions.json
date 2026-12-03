@@ -103,9 +103,9 @@
     "set_asset_metadata": "project.write",
     "set_item_metadata": "project.write",
     "set_plugin_data": false,
-    "set_asset_note": false,
-    "set_asset_attributes": false,
-    "set_item_attributes": false,
+    "set_asset_note": "project.write",
+    "set_asset_attributes": "project.write",
+    "set_item_attributes": "project.write",
     "sync_assets": false,
     "relink_asset": false,
     "delete_asset": false

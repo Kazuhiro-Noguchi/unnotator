@@ -16,6 +16,9 @@ pub const APPEND_COMMAND_LIMIT: usize = 5_000;
 /// 1 回の `append` で足せる大きさ（JSON にしたバイト数の合計）。
 pub const APPEND_BYTES_LIMIT: usize = 8 * 1024 * 1024;
 
+/// 1 件のコマンドの大きさ（JSON にしたバイト数）の上限。超えた 1 件があると、その回の分は 1 件も足さない。
+pub const COMMAND_BYTES_LIMIT: usize = 1024 * 1024;
+
 /// 作業場の状態。`Open` → `Committing` → `Closed`（または `Aborted`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StagingState {
@@ -68,8 +71,15 @@ impl ImportStaging {
         let mut bytes = 0usize;
         for command in &commands {
             check_allowed(command)?;
-            bytes =
-                bytes.saturating_add(serde_json::to_vec(command).map_or(usize::MAX, |v| v.len()));
+            let size = serde_json::to_vec(command).map_or(usize::MAX, |v| v.len());
+            if size > COMMAND_BYTES_LIMIT {
+                return Err(StoreError::SizeLimit(format!(
+                    "1 コマンドの大きさは {} MiB までです: {}",
+                    COMMAND_BYTES_LIMIT / (1024 * 1024),
+                    command.name()
+                )));
+            }
+            bytes = bytes.saturating_add(size);
         }
         if bytes > APPEND_BYTES_LIMIT {
             return Err(StoreError::SizeLimit(format!(
@@ -87,8 +97,8 @@ impl ImportStaging {
 
 /// 取り込みで許すコマンドか。許さないものは `InvalidCommand`。
 ///
-/// 仮の一覧（`contracts/ipc-additions.md` の 4）。1 件ごとの大きさの検査など、厳密な検査は T040。
-/// `Transaction` は入れ子にしない（作業場が 1 つの `Transaction` を作る）。更新・削除は許さない。
+/// `contracts/ipc-additions.md` の 4 の一覧だけを許す（作成・設定系）。`Transaction` は入れ子にしない
+/// （作業場が 1 つの `Transaction` を作る）。`update_*`・`delete_*` などの、一覧にないものは許さない。
 fn check_allowed(command: &Command) -> Result<(), StoreError> {
     let allowed = matches!(
         command,
@@ -105,11 +115,15 @@ fn check_allowed(command: &Command) -> Result<(), StoreError> {
             | Command::SetAttributeSchema { .. }
     );
     if allowed {
-        Ok(())
-    } else {
-        Err(StoreError::InvalidCommand(format!(
-            "取り込みでは使えないコマンドです: {}",
-            command.name()
-        )))
+        return Ok(());
     }
+    let reason = if matches!(command, Command::Transaction { .. }) {
+        "transaction は入れ子にできません（作業場が 1 つにまとめます）"
+    } else {
+        "取り込みでは使えないコマンドです"
+    };
+    Err(StoreError::InvalidCommand(format!(
+        "{reason}: {}",
+        command.name()
+    )))
 }

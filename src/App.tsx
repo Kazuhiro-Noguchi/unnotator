@@ -101,7 +101,7 @@ import {
   setPaletteOpen,
   setSettingsOpen,
 } from "./shell/ui-state";
-import { installTransferUi } from "./transfer-instance";
+import { installTransferUi, transferGuard } from "./transfer-instance";
 
 // ---- 組み立て（モジュールの読み込み時に 1 回） ----
 // OS 標準のダイアログ。開けないとき（ブラウザでの開発）だけ、パス入力の簡易ダイアログに切り替える
@@ -160,6 +160,7 @@ const actions = createProjectActions({
   isOpen: () => ctx.get("projectOpen") === true,
   isDirty: () =>
     ctx.get("projectDirty") === true || hostApp.suggestions.count() > 0,
+  guard: transferGuard,
   onOpened: async (folder) => {
     setProjectName(projectName(folder));
     await projectContext.setOpen(true);
@@ -373,6 +374,7 @@ const handleWindowClose = createWindowCloseHandler({
     hostApp.suggestions.clearAll();
     await extensionHost.shutdown();
   },
+  guardLeave: () => transferGuard.beforeLeave(),
   destroyWindow: () => getCurrentWindow().destroy(),
   notify,
 });

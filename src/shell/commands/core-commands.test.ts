@@ -146,9 +146,54 @@ describe("コアのコマンドの一覧", () => {
 
   it("元に戻す・やり直し・保存には、実行できる条件がある", () => {
     const byId = new Map(CORE_COMMANDS.map((c) => [c.id, c]));
-    expect(byId.get("core.undo")?.enablement).toBe("canUndo");
-    expect(byId.get("core.redo")?.enablement).toBe("canRedo");
-    expect(byId.get("core.project.save")?.enablement).toBe("projectOpen");
+    expect(byId.get("core.undo")?.enablement).toBe(
+      "canUndo && !transferRunning",
+    );
+    expect(byId.get("core.redo")?.enablement).toBe(
+      "canRedo && !transferRunning",
+    );
+    expect(byId.get("core.project.save")?.enablement).toBe(
+      "projectOpen && !transferRunning",
+    );
+  });
+
+  it("取り込みの実行中（transferRunning）は、編集・保存・切り替えが無効。書き出しなどは止めない", () => {
+    const ctx = createContext();
+    const { sink } = makeProblemSink();
+    const registry = createCommandRegistry({
+      ctx,
+      report: sink,
+      notify: vi.fn(),
+    });
+    declareCoreCommands(registry);
+    for (const command of CORE_COMMANDS) registry.provide(command.id, () => {});
+    ctx.set("projectOpen", true);
+    ctx.set("canUndo", true);
+    ctx.set("hasCurrent", true);
+    const enabled = (id: string) => registry.availability(id)().enabled;
+    const blocked = [
+      "core.undo",
+      "core.project.save",
+      "core.project.open",
+      "core.project.new",
+      "core.project.openRecent",
+      "core.project.import",
+      "core.edit.delete",
+      "core.status.markDone",
+      "core.label.pick1",
+      "core.relation.create",
+    ];
+    for (const id of blocked) expect(enabled(id), id).toBe(true);
+    ctx.set("transferRunning", true);
+    for (const id of blocked) expect(enabled(id), id).toBe(false);
+    for (const id of [
+      "core.project.export",
+      "core.nav.prev",
+      "core.app.settings",
+    ])
+      expect(enabled(id), id).toBe(true);
+    ctx.set("transferRunning", false);
+    for (const id of blocked) expect(enabled(id), id).toBe(true);
   });
 });
 

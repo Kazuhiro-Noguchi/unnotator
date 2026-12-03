@@ -74,6 +74,11 @@ export interface ProjectActionsDeps {
   isDirty: () => boolean;
   onOpened: (folder: string) => void | Promise<void>;
   notify: (level: NotifyLevel, text: string) => void;
+  /** 実行中の書き出し・取り込みがあるときの確認（012）。進めてよければ true。 */
+  guard?: {
+    beforeSave(): Promise<boolean>;
+    beforeLeave(): Promise<boolean>;
+  };
 }
 
 export function createProjectActions(deps: ProjectActionsDeps) {
@@ -84,6 +89,8 @@ export function createProjectActions(deps: ProjectActionsDeps) {
       return;
     }
     if (deps.isOpen()) {
+      // 実行中の書き出し・取り込みがあれば、中止して閉じるか確認する（取り込みは何も残らない）。
+      if (deps.guard !== undefined && !(await deps.guard.beforeLeave())) return;
       let action: "save" | "discard" | null = null;
       if (deps.isDirty()) {
         const decision = await deps.ask();
@@ -141,7 +148,10 @@ export function createProjectActions(deps: ProjectActionsDeps) {
       await openAt(picked, true);
     },
     openRecent: (folder: string): Promise<void> => openAt(folder, false),
-    save: () => guarded(deps.save, "project.saveFailed"),
+    save: async () => {
+      if (deps.guard !== undefined && !(await deps.guard.beforeSave())) return;
+      await guarded(deps.save, "project.saveFailed");
+    },
     undo: () => guarded(deps.undo, "project.undoFailed"),
     redo: () => guarded(deps.redo, "project.redoFailed"),
   };

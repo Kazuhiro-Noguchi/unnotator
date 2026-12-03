@@ -32,6 +32,38 @@ interface Transaction {
   commands: Command[];
 }
 
+/** 作業場へ 1 回に送るコマンドの数（これだけたまったら、すぐ送る）。 */
+export const STAGE_BATCH_SIZE = 1000;
+/** たまった分を、この時間（ミリ秒）で送る。 */
+export const STAGE_FLUSH_MS = 50;
+
+/** 取り込みの実行中の振り分け（Rust の作業場へ送る。`research.md` R3）。 */
+interface Staging {
+  stage: string;
+  ipc: HostIpc;
+  /** まだ送っていないコマンド。 */
+  buffer: Command[];
+  /** インポーターが開いた `annotations.transaction` の途中の分（commit で `buffer` へ、abort で捨てる）。 */
+  inner: Command[] | null;
+  timer: ReturnType<typeof setTimeout> | null;
+  /** 送信の直列化（順番を守る）。 */
+  chain: Promise<void>;
+  /** 送れなかった理由。以後の書き込みと `finish` が、これを返す。 */
+  failure: { error: unknown } | null;
+  /** 捨てられた。 */
+  dropped: boolean;
+}
+
+/** 取り込みの作業場の入口（`TransferHost` が実行の前後に呼ぶ）。 */
+export interface ImportStagingControl {
+  /** この拡張機能の書き込みを、作業場 `stage` へ振り分け始める。 */
+  begin(extId: string, stage: string): void;
+  /** 残りを送り、振り分けを終える。送れなかったら投げる。 */
+  finish(extId: string): Promise<void>;
+  /** 送っていない分を捨て、振り分けを終える。 */
+  discard(extId: string): void;
+}
+
 type Field<T> = { kind: "set"; value: T } | { kind: "clear" };
 
 function field<T>(value: T | null): Field<T> {
@@ -91,8 +123,10 @@ function target(value: unknown): {
 
 export interface WriteApi {
   handlers: Handlers;
-  /** 枠・拡張機能が無くなったとき、開いている transaction を捨てる。 */
+  /** 枠・拡張機能が無くなったとき、開いている transaction と取り込みの作業場の振り分けを捨てる。 */
   abortTransactions(extId: string): void;
+  /** 取り込みの作業場への振り分け。 */
+  staging(ipc: HostIpc): ImportStagingControl;
   /** 作成の入力を検査してコマンドを作る（書き込まない）。 */
   buildCreate(
     ctx: Ctx,
@@ -102,6 +136,87 @@ export interface WriteApi {
 
 export function createWriteHandlers(): WriteApi {
   const open = new Map<string, Transaction>();
+  const staged = new Map<string, Staging>();
+
+  function sendBatch(st: Staging): void {
+    if (st.buffer.length === 0) return;
+    const batch = st.buffer;
+    st.buffer = [];
+    st.chain = st.chain.then(async () => {
+      if (st.failure !== null || st.dropped) return;
+      try {
+        await st.ipc.importStageAppend(st.stage, batch);
+      } catch (error) {
+        st.failure = { error };
+      }
+    });
+  }
+
+  /** 送れなかったことがあれば、その理由を投げる（送信は非同期で、あとから変わる）。 */
+  function throwIfFailed(st: Staging): void {
+    if (st.failure !== null) throw st.failure.error;
+  }
+
+  function discardStaging(extId: string): void {
+    const st = staged.get(extId);
+    if (st === undefined) return;
+    st.dropped = true;
+    if (st.timer !== null) clearTimeout(st.timer);
+    st.buffer = [];
+    st.inner = null;
+    staged.delete(extId);
+  }
+
+  const stagingControl = (ipc: HostIpc): ImportStagingControl => ({
+    begin(extId, stage) {
+      discardStaging(extId);
+      staged.set(extId, {
+        stage,
+        ipc,
+        buffer: [],
+        inner: null,
+        timer: null,
+        chain: Promise.resolve(),
+        failure: null,
+        dropped: false,
+      });
+    },
+    async finish(extId) {
+      const st = staged.get(extId);
+      if (st === undefined) return;
+      if (st.timer !== null) clearTimeout(st.timer);
+      st.timer = null;
+      sendBatch(st);
+      await st.chain;
+      staged.delete(extId);
+      throwIfFailed(st);
+    },
+    discard: discardStaging,
+  });
+
+  /** 作業場へ溜める。たまったら送り、そうでなければ少し待ってまとめて送る。 */
+  async function stageWrite(st: Staging, command: Command): Promise<void> {
+    if (st.failure !== null) throw st.failure.error;
+    if (st.inner !== null) {
+      if (st.inner.length >= MAX_TRANSACTION_COMMANDS)
+        throw invalid("transaction is too large");
+      st.inner.push(command);
+      return;
+    }
+    st.buffer.push(command);
+    if (st.buffer.length >= STAGE_BATCH_SIZE) {
+      if (st.timer !== null) clearTimeout(st.timer);
+      st.timer = null;
+      sendBatch(st);
+      await st.chain;
+      throwIfFailed(st);
+      return;
+    }
+    st.timer ??= setTimeout(() => {
+      st.timer = null;
+      sendBatch(st);
+    }, STAGE_FLUSH_MS);
+  }
 
   /** アイテムの行が無いときに作る行の提供者（既にあれば、使われない）。 */
   function providerFor(ctx: Ctx): string {
@@ -133,6 +248,11 @@ export function createWriteHandlers(): WriteApi {
     command: Command,
     name: string,
   ): Promise<void> {
+    const st = staged.get(ctx.extId);
+    if (st !== undefined) {
+      await stageWrite(st, command);
+      return;
+    }
     const tx = open.get(ctx.extId);
     if (tx !== undefined) {
       if (tx.commands.length >= MAX_TRANSACTION_COMMANDS)
@@ -313,6 +433,29 @@ export function createWriteHandlers(): WriteApi {
     "annotations.remove": (ctx, a) => removeAll(ctx, a, "delete_annotation"),
     "annotations.transaction": async (ctx, a) => {
       const op = obj(a, "transaction");
+      const st = staged.get(ctx.extId);
+      if (st !== undefined) {
+        // 取り込みの実行中は、作業場に参加する（入れ子にしない。確定は取り込みの終わりの 1 回だけ）。
+        switch (op.op) {
+          case "begin":
+            if (st.inner !== null) throw invalid("transaction is already open");
+            str(op.label, "label");
+            st.inner = [];
+            return null;
+          case "abort":
+            st.inner = null;
+            return null;
+          case "commit": {
+            if (st.inner === null) throw invalid("no open transaction");
+            const inner = st.inner;
+            st.inner = null;
+            for (const command of inner) await stageWrite(st, command);
+            return null;
+          }
+          default:
+            throw invalid("unknown transaction op");
+        }
+      }
       switch (op.op) {
         case "begin": {
           if (open.has(ctx.extId)) throw invalid("transaction is already open");
@@ -554,7 +697,11 @@ export function createWriteHandlers(): WriteApi {
 
   return {
     handlers,
-    abortTransactions: (extId) => void open.delete(extId),
+    abortTransactions: (extId) => {
+      open.delete(extId);
+      discardStaging(extId);
+    },
+    staging: stagingControl,
     buildCreate,
   };
 }

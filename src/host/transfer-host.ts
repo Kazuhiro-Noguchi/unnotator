@@ -44,11 +44,20 @@ export interface TransferFrame {
   call(m: string, a: unknown): Promise<unknown>;
 }
 
+/** 取り込みの作業場への振り分け（`HostApi.importStaging`）。 */
+export interface TransferStaging {
+  begin(extId: string, stage: string): void;
+  finish(extId: string): Promise<void>;
+  discard(extId: string): void;
+}
+
 export interface TransferHostDeps {
   /** 実行の直前に、その拡張機能だけを起動する（`explicit`: 制限モードでも通す）。 */
   activate(id: string, options: { explicit: boolean }): Promise<void>;
   /** 裏の枠。作れなければ `undefined`。 */
   background(extensionId: string): Promise<TransferFrame | undefined>;
+  /** 取り込みの書き込みを、作業場へ振り分ける。 */
+  staging?: TransferStaging;
 }
 
 interface RequestBase {
@@ -69,6 +78,8 @@ export interface ExportRequest extends RequestBase {
 }
 
 export interface ImportRequest extends RequestBase {
+  /** 取り込みの作業場（`import_stage_begin` の結果）。あれば、実行中の書き込みを作業場へ振り分ける。 */
+  stage?: string;
   /** 表示用の文字列。読み込みには使えない。 */
   source: string;
 }
@@ -202,13 +213,24 @@ export function createTransferHost(deps: TransferHostDeps): TransferHost {
       );
     },
     async runImport(request) {
-      return toImportResult(
-        await run(request, "importers", "import", {
-          source: request.source,
-          options: request.options,
-          session: request.session,
-        }),
-      );
+      const { staging } = deps;
+      const staged = request.stage !== undefined && staging !== undefined;
+      if (staged) staging.begin(request.extId, request.stage as string);
+      try {
+        const result = toImportResult(
+          await run(request, "importers", "import", {
+            source: request.source,
+            options: request.options,
+            session: request.session,
+          }),
+        );
+        // 溜めた分を送り切る（送れなかったら、取り込みの失敗）
+        if (staged) await staging.finish(request.extId);
+        return result;
+      } catch (error) {
+        if (staged) staging.discard(request.extId);
+        throw error;
+      }
     },
     deliverProgress(session, value) {
       const sink = sinks.get(session);

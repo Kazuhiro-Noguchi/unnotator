@@ -168,6 +168,7 @@ suggestionsPort.nameOf = displayName;
 export const transferHost = createTransferHost({
   activate: (id, options) => extensionHost.manager.activate(id, options),
   background: async (id) => extensionHost.frames.background(id)?.channel,
+  staging: hostApp.api.importStaging,
 });
 
 export const extensionHost = createExtensionHost({

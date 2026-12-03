@@ -203,6 +203,11 @@ export interface HostIpc {
     session: string,
     relPath: string | null,
   ): Promise<number[]>;
+  /** 取り込みの作業場へコマンドを足す（Rust の `import_stage_append`）。 */
+  importStageAppend(
+    stage: string,
+    commands: Command[],
+  ): Promise<{ staged: number }>;
   log(extId: string, level: string, message: string): Promise<void>;
 }
 
@@ -257,6 +262,7 @@ export const realHostIpc: HostIpc = {
   },
   importReadFile: (extId, session, relPath) =>
     commands.importReadFile(extId, session, relPath),
+  importStageAppend: (stage, cmds) => commands.importStageAppend(stage, cmds),
   log: async (extId, level, message) => {
     await commands.extLog(extId, level, message);
   },

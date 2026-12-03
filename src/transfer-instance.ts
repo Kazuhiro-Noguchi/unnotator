@@ -4,19 +4,47 @@
 import { transferHost } from "./host/instance";
 import { currentLanguage, t } from "./i18n";
 import { commands } from "./ipc";
-import { openDirectoryDialog, saveFileDialog } from "./ipc/dialog";
-import { provideExportPage } from "./shell/backstage";
+import {
+  openDirectoryDialog,
+  openFileDialog,
+  saveFileDialog,
+} from "./ipc/dialog";
+import { provideExportPage, provideImportPage } from "./shell/backstage";
 import { explorer } from "./shell/explorer/instance";
 import type { ExtensionsPort } from "./shell/extensions/port";
 import { askConfirm } from "./shell/overlays/confirm";
 import { reportProblem } from "./shell/problems";
 import { projectData } from "./shell/project-data/instance";
-import { notify } from "./shell/services";
+import { ctx, notify, statusStore } from "./shell/services";
+import type { PickLocation } from "./shell/transfer/common-options";
+import { createTransferGuard } from "./shell/transfer/guard";
+import { bindTransferLock } from "./shell/transfer/lock";
 import { createTransferPort } from "./shell/transfer/port";
 import { createPorterList } from "./shell/transfer/porters";
-import { reportRun } from "./shell/transfer/report";
-import { createTransferRunner } from "./shell/transfer/runner";
+import { type ReportContext, reportRun } from "./shell/transfer/report";
+import { createTransferRunner, type RunReport } from "./shell/transfer/runner";
 import { dialogFolderPicker } from "./shell/ui-state";
+
+const transferPort = createTransferPort();
+
+/** 書き出し・取り込みの実行（アプリで 1 つ。同時に 1 つ）。 */
+export const transferRunner = createTransferRunner({
+  port: transferPort,
+  host: transferHost,
+});
+
+/** 実行中に、保存・閉じる・切り替えをするときの確認（T044）。 */
+export const transferGuard = createTransferGuard({
+  runner: transferRunner,
+  confirm: (message) =>
+    askConfirm({
+      extId: "core",
+      name: t("backstage.title"),
+      message,
+      okLabel: undefined,
+      cancelLabel: undefined,
+    }),
+});
 
 export function installTransferUi(options: {
   port: ExtensionsPort;
@@ -39,9 +67,90 @@ export function installTransferUi(options: {
   port.onExtensionsChanged(refresh);
   port.onPermissionsChanged(refresh);
 
-  const runner = createTransferRunner({
-    port: createTransferPort(),
-    host: transferHost,
+  const runner = transferRunner;
+
+  // 取り込み中は、編集・保存・切り替えを止める（`transferRunning`）。理由はステータスバーに出す。
+  bindTransferLock({
+    ctx,
+    runner,
+    port: transferPort,
+    onChange: (running) =>
+      statusStore.setItem(
+        running
+          ? {
+              source: "core",
+              id: "transfer",
+              alignment: "left",
+              priority: 50,
+              text: t("transfer.status.importing"),
+              tooltip: t("transfer.status.editBlocked"),
+            }
+          : null,
+        { source: "core", id: "transfer" },
+      ),
+  });
+
+  const pickLocation: PickLocation = async ({ kind, title, extensions }) => {
+    try {
+      if (kind === "folder") {
+        return await openDirectoryDialog({
+          directory: true,
+          multiple: false,
+          title,
+          canCreateDirectories: true,
+        });
+      }
+      const names = extensions.map((e) => e.replace(/^\./, ""));
+      return await saveFileDialog({
+        title,
+        filters:
+          names.length > 0
+            ? [{ name: names.join(", "), extensions: names }]
+            : [],
+      });
+    } catch {
+      // OS のダイアログを開けないとき（ブラウザでの開発など）は、パス入力の簡易のダイアログ。
+      return dialogFolderPicker.pick({ title });
+    }
+  };
+
+  const onReport = (report: RunReport, context: ReportContext): void =>
+    reportRun(report, context, {
+      notify,
+      problem: reportProblem,
+      log: (extId, level, message) =>
+        void commands.extHostLog(extId, level, message).catch(() => {}),
+    });
+
+  provideImportPage({
+    porters,
+    runner,
+    pickLocation: async ({ kind, title, extensions }) => {
+      try {
+        if (kind === "folder") {
+          return await openDirectoryDialog({
+            directory: true,
+            multiple: false,
+            title,
+            canCreateDirectories: false,
+          });
+        }
+        const names = extensions.map((e) => e.replace(/^\./, ""));
+        return await openFileDialog({
+          title,
+          multiple: false,
+          directory: false,
+          filters:
+            names.length > 0
+              ? [{ name: names.join(", "), extensions: names }]
+              : [],
+        });
+      } catch {
+        return dialogFolderPicker.pick({ title });
+      }
+    },
+    openExtensions: options.openExtensions,
+    onReport,
   });
 
   provideExportPage({
@@ -56,29 +165,7 @@ export function installTransferUi(options: {
         .labels()
         .filter((label) => !label.hidden)
         .map((label) => ({ id: label.id, name: label.name })),
-    pickLocation: async ({ kind, title, extensions }) => {
-      try {
-        if (kind === "folder") {
-          return await openDirectoryDialog({
-            directory: true,
-            multiple: false,
-            title,
-            canCreateDirectories: true,
-          });
-        }
-        const names = extensions.map((e) => e.replace(/^\./, ""));
-        return await saveFileDialog({
-          title,
-          filters:
-            names.length > 0
-              ? [{ name: names.join(", "), extensions: names }]
-              : [],
-        });
-      } catch {
-        // OS のダイアログを開けないとき（ブラウザでの開発など）は、パス入力の簡易のダイアログ。
-        return dialogFolderPicker.pick({ title });
-      }
-    },
+    pickLocation,
     confirm: (message) =>
       askConfirm({
         extId: "core",
@@ -88,12 +175,6 @@ export function installTransferUi(options: {
         cancelLabel: undefined,
       }),
     openExtensions: options.openExtensions,
-    onReport: (report, context) =>
-      reportRun(report, context, {
-        notify,
-        problem: reportProblem,
-        log: (extId, level, message) =>
-          void commands.extHostLog(extId, level, message).catch(() => {}),
-      }),
+    onReport,
   });
 }

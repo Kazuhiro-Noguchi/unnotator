@@ -36,6 +36,47 @@ const LABEL_PICKS = Array.from({ length: 9 }, (_, i) =>
   }),
 );
 
+/**
+ * 取り込みの実行中（`transferRunning`）に止めるコマンド: 編集・保存・プロジェクトの切り替え（012。FR-023）。
+ * Rust も、作業場の持ち主以外の書き込み・保存・切り替えを `Busy` で拒否する（二重の防御）。
+ */
+export const BLOCKED_WHILE_TRANSFERRING: ReadonlySet<string> = new Set([
+  "core.undo",
+  "core.redo",
+  "core.project.save",
+  "core.project.saveAs",
+  "core.project.open",
+  "core.project.new",
+  "core.project.openRecent",
+  "core.project.import",
+  "core.project.schema",
+  "core.project.settings",
+  "core.edit.delete",
+  "core.edit.duplicate",
+  "core.edit.cut",
+  "core.edit.paste",
+  "core.nav.markDoneAndNext",
+  "core.status.markDone",
+  "core.status.needsReview",
+  "core.relation.create",
+  "core.group.create",
+  "core.group.ungroup",
+  ...Array.from({ length: 9 }, (_, i) => `core.label.pick${i + 1}`),
+]);
+
+const NOT_TRANSFERRING = "!transferRunning";
+
+function guardTransfer(command: CoreCommandDef): CoreCommandDef {
+  if (!BLOCKED_WHILE_TRANSFERRING.has(command.id)) return command;
+  return {
+    ...command,
+    enablement:
+      command.enablement === undefined
+        ? NOT_TRANSFERRING
+        : `${command.enablement} && ${NOT_TRANSFERRING}`,
+  };
+}
+
 export const CORE_COMMANDS: readonly CoreCommandDef[] = [
   // 元に戻す・保存・開く
   def("core.undo", "元に戻す", "Undo", {
@@ -230,7 +271,7 @@ export const CORE_COMMANDS: readonly CoreCommandDef[] = [
   def("core.primarySidebar.show.extensions", "拡張機能", "Extensions", {
     icon: "$(extension)",
   }),
-];
+].map(guardTransfer);
 
 /** コアのコマンドを、すべて「未提供」で宣言する。処理は `core-handlers.ts` が結ぶ。 */
 export function declareCoreCommands(registry: CommandRegistry): void {

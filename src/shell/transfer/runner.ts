@@ -1,6 +1,8 @@
 // 書き出し・取り込みの実行（`TransferRunner`。specs/012-import-export/data-model.md の TransferRun・RunReport）。
 // 同時に 1 つ（FR-023）。書き出しの経路: 対象の解決 → `export_open` → 枠で `export` → `export_finish`。
 // 失敗・例外・中断では `export_abort` で一時の場所を捨てる（DB・出力先は変わらない）。
+// 取り込みの経路: `import_stage_begin` → `import_open` → 枠で `import` → `import_stage_commit`。
+// 確定まで DB に触れない。失敗・キャンセル・例外・拡張機能の停止では、必ず `finally` で `import_stage_abort`（FR-030）。
 // ホスト（`src/host`）は構造で受ける（シェルがホストを import しない）。
 import { sanitizeText } from "../sanitize-text";
 import {
@@ -66,12 +68,26 @@ export interface ExportRunRequest {
   overwriteConfirmed: boolean;
 }
 
+export interface ImportRunRequest {
+  porter: {
+    /** `<拡張機能 ID>/<porter の id>`。 */
+    key: string;
+    extId: string;
+    title: string;
+    /** 入力元の形（ファイル / フォルダ）。 */
+    input: "file" | "folder";
+  };
+  /** 入力元のファイル / フォルダ。 */
+  location: string;
+  options: Record<string, unknown>;
+}
+
 export interface TransferRun {
   id: string;
   kind: "export" | "import";
   /** `PorterEntry.key`。 */
   porter: string;
-  request: ExportRunRequest;
+  request: ExportRunRequest | ImportRunRequest;
   phase: TransferRunPhase;
   /** 0〜1。分からなければ `null`（不定）。 */
   fraction: number | null;
@@ -94,6 +110,17 @@ export interface TransferRunHost {
     signal: AbortSignal;
     onProgress: (fraction: number | null, message: string | undefined) => void;
   }): Promise<{ written: number; skipped: RunSkipped[] }>;
+  runImport(request: {
+    extId: string;
+    localId: string;
+    session: string;
+    /** 取り込みの作業場（`import_stage_begin`）。実行中の書き込みは、ここへ溜まる。 */
+    stage: string;
+    source: string;
+    options: Record<string, unknown>;
+    signal: AbortSignal;
+    onProgress: (fraction: number | null, message: string | undefined) => void;
+  }): Promise<{ created: number; skipped: RunSkipped[] }>;
 }
 
 export interface TransferRunnerDeps {
@@ -118,6 +145,13 @@ export interface TransferRunner {
   subscribe(listener: () => void): () => void;
   /** 書き出しを実行する。すでに実行中なら `busy`（`TransferBusyError`）で拒否する。失敗は投げず、`RunReport` で返す。 */
   startExport(request: ExportRunRequest): Promise<RunReport>;
+  /**
+   * 取り込みを実行する。同時に 1 つ（`busy`）。全部成功か、何も変えないかのどちらか。
+   * 失敗は投げず、`RunReport` で返す。
+   */
+  startImport(request: ImportRunRequest): Promise<RunReport>;
+  /** 実行中の取り込み・書き出しを中止する。止まって後始末が終わってから戻る。実行中でなければ何もしない。 */
+  cancel(): Promise<void>;
 }
 
 function mergeSkipped(list: readonly RunSkipped[]): RunSkipped[] {
@@ -156,6 +190,9 @@ export function createTransferRunner(deps: TransferRunnerDeps): TransferRunner {
   const now = deps.now ?? Date.now;
   const listeners = new Set<() => void>();
   let run: TransferRun | null = null;
+  let controller: AbortController | null = null;
+  /** 実行の終わり（`cancel()` が待つ）。 */
+  let settled: Promise<unknown> = Promise.resolve();
 
   const emit = () => {
     for (const listener of [...listeners]) listener();
@@ -183,12 +220,16 @@ export function createTransferRunner(deps: TransferRunnerDeps): TransferRunner {
   const failed = (failure: RunFailure): RunReport =>
     finish({ outcome: "failed", count: 0, skipped: [], failure });
 
-  async function startExport(request: ExportRunRequest): Promise<RunReport> {
+  /** 実行の記録を作る（同時に 1 つ）。 */
+  function begin(
+    kind: "export" | "import",
+    request: ExportRunRequest | ImportRunRequest,
+  ): AbortController {
     if (isActive()) throw new TransferBusyError();
     runCounter += 1;
     run = {
       id: `run-${runCounter}`,
-      kind: "export",
+      kind,
       porter: request.porter.key,
       request,
       phase: "preparing",
@@ -196,8 +237,49 @@ export function createTransferRunner(deps: TransferRunnerDeps): TransferRunner {
       message: undefined,
       startedAt: now(),
     };
+    controller = new AbortController();
     emit();
+    return controller;
+  }
 
+  const onProgress = (
+    fraction: number | null,
+    message: string | undefined,
+  ): void =>
+    update({
+      fraction:
+        fraction === null || !Number.isFinite(fraction)
+          ? null
+          : Math.min(1, Math.max(0, fraction)),
+      message:
+        message === undefined ? undefined : sanitizeText(message, MESSAGE_MAX),
+    });
+
+  async function startExport(request: ExportRunRequest): Promise<RunReport> {
+    const abortController = begin("export", request);
+    const done = runExport(request, abortController.signal);
+    settled = done;
+    return done;
+  }
+
+  async function startImport(request: ImportRunRequest): Promise<RunReport> {
+    const abortController = begin("import", request);
+    const done = runImport(request, abortController.signal);
+    settled = done;
+    return done;
+  }
+
+  async function cancel(): Promise<void> {
+    if (!isActive() || controller === null) return;
+    if (run?.phase !== "cancelling") update({ phase: "cancelling" });
+    controller.abort();
+    await settled.catch(() => {});
+  }
+
+  async function runExport(
+    request: ExportRunRequest,
+    signal: AbortSignal,
+  ): Promise<RunReport> {
     const { extId } = request.porter;
     const localId = request.porter.key.slice(extId.length + 1);
     let session: string | null = null;
@@ -225,6 +307,7 @@ export function createTransferRunner(deps: TransferRunnerDeps): TransferRunner {
         request.overwriteConfirmed,
       );
       session = opened.session;
+      if (signal.aborted) throw new DOMException("aborted", "AbortError");
       update({ phase: "running" });
 
       fromHost = true;
@@ -236,18 +319,8 @@ export function createTransferRunner(deps: TransferRunnerDeps): TransferRunner {
         labelIds: request.scope.labelIds ?? null,
         destination: request.location,
         options: request.options,
-        signal: new AbortController().signal,
-        onProgress: (fraction, message) =>
-          update({
-            fraction:
-              fraction === null || !Number.isFinite(fraction)
-                ? null
-                : Math.min(1, Math.max(0, fraction)),
-            message:
-              message === undefined
-                ? undefined
-                : sanitizeText(message, MESSAGE_MAX),
-          }),
+        signal,
+        onProgress,
       });
 
       fromHost = false;
@@ -275,6 +348,97 @@ export function createTransferRunner(deps: TransferRunnerDeps): TransferRunner {
     }
   }
 
+  async function runImport(
+    request: ImportRunRequest,
+    signal: AbortSignal,
+  ): Promise<RunReport> {
+    const { extId } = request.porter;
+    const localId = request.porter.key.slice(extId.length + 1);
+    let stage: string | null = null;
+    let session: string | null = null;
+    let committed = false;
+    /** 枠の中の実装を呼んでいるあいだ（その拡張機能の失敗を、コアの失敗と分ける）。 */
+    let fromHost = false;
+    let report: RunReport;
+    try {
+      stage = (await deps.port.importStageBegin(extId, request.porter.title))
+        .stage;
+      session = (
+        await deps.port.importOpen(
+          extId,
+          localId,
+          request.location,
+          request.porter.input,
+        )
+      ).session;
+      if (signal.aborted) throw new DOMException("aborted", "AbortError");
+      update({ phase: "running" });
+
+      fromHost = true;
+      const result = await deps.host.runImport({
+        extId,
+        localId,
+        session,
+        stage,
+        source: request.location,
+        options: request.options,
+        signal,
+        onProgress,
+      });
+      fromHost = false;
+      if (signal.aborted) throw new DOMException("aborted", "AbortError");
+
+      update({ phase: "finalizing" });
+      await deps.port.importStageCommit(stage);
+      committed = true;
+      report = {
+        outcome: "done",
+        count: result.created,
+        skipped: mergeSkipped(result.skipped),
+      };
+    } catch (error) {
+      if (isAbort(error) || signal.aborted) {
+        report = { outcome: "cancelled", count: 0, skipped: [] };
+      } else if (fromHost) {
+        const text = error instanceof Error ? error.message : String(error);
+        report = {
+          outcome: "failed",
+          count: 0,
+          skipped: [],
+          failure: {
+            code: "extension_failed",
+            message: sanitizeText(text, FAILURE_MAX),
+          },
+        };
+      } else {
+        report = {
+          outcome: "failed",
+          count: 0,
+          skipped: [],
+          failure: failureOf(error, "failed"),
+        };
+      }
+    } finally {
+      // 確定できなかったときは、必ず作業場を捨てる（DB には何も書いていない）。
+      // 終わりを知らせる前に済ませる（編集の抑止が外れてから、次の実行を許す）。後始末の失敗は、元の失敗を隠さない。
+      if (stage !== null && !committed) {
+        try {
+          await deps.port.importStageAbort(stage);
+        } catch {
+          // 無視
+        }
+      }
+      if (session !== null) {
+        try {
+          await deps.port.importClose(extId, session);
+        } catch {
+          // 無視
+        }
+      }
+    }
+    return finish(report);
+  }
+
   return {
     current: () => run,
     isActive,
@@ -283,5 +447,7 @@ export function createTransferRunner(deps: TransferRunnerDeps): TransferRunner {
       return () => void listeners.delete(listener);
     },
     startExport,
+    startImport,
+    cancel,
   };
 }

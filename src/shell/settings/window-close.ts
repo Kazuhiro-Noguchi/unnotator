@@ -14,6 +14,8 @@ export interface WindowCloseDeps {
   closeProject: (action: "save" | "discard" | null) => Promise<void>;
   destroyWindow: () => Promise<void>;
   notify: (level: NotifyLevel, text: string) => void;
+  /** 実行中の書き出し・取り込みがあるときの確認（012）。進めてよければ true。 */
+  guardLeave?: () => Promise<boolean>;
 }
 
 /** ウィンドウの閉じる要求を処理する。確認の最中に重ねて呼ばれたら、何もしない。 */
@@ -24,6 +26,7 @@ export function createWindowCloseHandler(deps: WindowCloseDeps) {
     busy = true;
     try {
       if (deps.isOpen()) {
+        if (deps.guardLeave !== undefined && !(await deps.guardLeave())) return;
         let action: "save" | "discard" | null = null;
         if (deps.isDirty()) {
           const decision = await deps.ask();

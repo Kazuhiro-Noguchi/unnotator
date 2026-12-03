@@ -169,13 +169,12 @@ fn commands_resolve_through_the_table_and_closed_ones_stay_closed() {
         gate::check_command(&consent, &e, "set_asset_status"),
         Ok(())
     );
+    // 取り込みで使うメモ・属性のコマンドは、project.write で通る（012 の決定）
+    for name in ["set_asset_note", "set_asset_attributes", "set_item_attributes"] {
+        assert_eq!(gate::check_command(&consent, &e, name), Ok(()), "{name}");
+    }
     // 拡張機能には開かないコマンドは、権限があっても通らない
-    for name in [
-        "sync_assets",
-        "relink_asset",
-        "delete_asset",
-        "set_asset_note",
-    ] {
+    for name in ["sync_assets", "relink_asset", "delete_asset", "set_plugin_data"] {
         assert_eq!(
             gate::check_command(&consent, &e, name),
             Err(GateError::NotOpen(name.to_owned())),

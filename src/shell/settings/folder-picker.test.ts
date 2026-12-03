@@ -110,6 +110,41 @@ describe("プロジェクトの操作", () => {
     expect(state.open).toBe(true);
   });
 
+  describe("書き出し・取り込みの実行中（012）", () => {
+    it("切り替え: 中止しないなら、何も変えない", async () => {
+      const guard = {
+        beforeSave: vi.fn(async () => true),
+        beforeLeave: vi.fn(async () => false),
+      };
+      const { actions, deps } = setup({ isOpen: () => true, guard });
+      await actions.openFolder();
+      expect(guard.beforeLeave).toHaveBeenCalledTimes(1);
+      expect(deps.close).not.toHaveBeenCalled();
+      expect(deps.open).not.toHaveBeenCalled();
+    });
+
+    it("切り替え: 中止を承諾したら、閉じて開く", async () => {
+      const guard = {
+        beforeSave: vi.fn(async () => true),
+        beforeLeave: vi.fn(async () => true),
+      };
+      const { actions, deps } = setup({ isOpen: () => true, guard });
+      await actions.openFolder();
+      expect(deps.close).toHaveBeenCalledWith(null);
+      expect(deps.open).toHaveBeenCalledTimes(1);
+    });
+
+    it("保存: 確認で断ると、保存しない", async () => {
+      const guard = {
+        beforeSave: vi.fn(async () => false),
+        beforeLeave: vi.fn(async () => true),
+      };
+      const { actions, deps } = setup({ guard });
+      await actions.save();
+      expect(deps.save).not.toHaveBeenCalled();
+    });
+  });
+
   describe("未保存のまま別のプロジェクトを開くとき", () => {
     const dirtyOpen = {
       isOpen: () => true,

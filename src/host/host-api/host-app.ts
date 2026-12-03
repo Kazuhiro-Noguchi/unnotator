@@ -256,6 +256,7 @@ export function createHostApp(deps: HostAppDeps): HostApp {
     [apiBroker.handlers, ...(deps.handlers?.(app) ?? [])],
   );
   (app as { api: HostApi }).api = {
+    importStaging: hostApi.importStaging,
     handle: (request) => hostApi.handle(request),
     closeExtension: (extId) => {
       hostApi.closeExtension(extId);

@@ -61,6 +61,17 @@ describe("コアの処理の結びつけ", () => {
     expect(ui.openBackstage).toHaveBeenCalledWith("export");
   });
 
+  it("取り込みは、プロジェクトを開いていて、取り込み中でないときだけ、Backstage を取り込みのタブで開く", async () => {
+    const { commands, ctx, ui } = setup();
+    expect((await commands.execute("core.project.import")).ok).toBe(false);
+    ctx.set("projectOpen", true);
+    ctx.set("transferRunning", true);
+    expect((await commands.execute("core.project.import")).ok).toBe(false);
+    ctx.set("transferRunning", false);
+    expect((await commands.execute("core.project.import")).ok).toBe(true);
+    expect(ui.openBackstage).toHaveBeenCalledWith("import");
+  });
+
   it("元に戻す・やり直しは、条件が整うと実行される", async () => {
     const { commands, ctx, actions } = setup();
     expect((await commands.execute("core.undo")).ok).toBe(false);

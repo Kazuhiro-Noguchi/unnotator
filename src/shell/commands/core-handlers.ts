@@ -45,8 +45,10 @@ export function provideCoreHandlers(deps: CoreHandlerDeps): Disposable {
   provide("core.project.openRecent", (args) =>
     typeof args === "string" ? actions.openRecent(args) : undefined,
   );
-  // 012: Backstage を書き出しのタブで開く（プロジェクトを開いていないときは、コマンドが無効）。
+  // 012: Backstage を書き出し・取り込みのタブで開く（プロジェクトを開いていないときは、コマンドが無効）。
   provide("core.project.export", () => deps.openBackstage("export"));
+  // 取り込みも同じ（取り込み中は、`transferRunning` で無効）。
+  provide("core.project.import", () => deps.openBackstage("import"));
   provide("core.palette.open", () => deps.openPalette());
   provide("core.app.settings", () => deps.openSettings());
   provide("core.app.about", () => deps.openAbout());

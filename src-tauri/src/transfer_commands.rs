@@ -21,13 +21,17 @@ use tauri_specta::Event;
 use unnotator_core::command::Command;
 use unnotator_core::error::StoreError;
 use unnotator_core::event::ChangeSet;
-use unnotator_extensions::transfer::{ExportForm, ExportStage, PathReason, TransferError};
+use unnotator_extensions::transfer::{
+    ExportForm, ExportStage, ImportForm, ImportSession, PathReason, TransferError,
+};
 
 use crate::extension_commands::{ExtensionRuntime, authorize_command, ext_require_permission};
 use crate::project_commands::{IpcError, ProjectState, with_store};
 
 /// 同時に開ける書き出しのセッション数。
 const MAX_EXPORT_SESSIONS: usize = 16;
+/// 同時に開ける取り込みの入力の数。
+const MAX_IMPORT_SESSIONS: usize = 16;
 
 fn lock_err<T>(_: T) -> IpcError {
     IpcError::reasoned("internal", "internal", "内部の状態を取れませんでした")
@@ -116,15 +120,28 @@ struct ExportSession {
 
 type SessionSlot = Arc<Mutex<Option<ExportSession>>>;
 
+struct ImportInputSession {
+    owner: String,
+    input: ImportSession,
+}
+
+type ImportSlot = Arc<Mutex<Option<ImportInputSession>>>;
+
 /// 書き出しのセッションの置き場。
 #[derive(Default)]
 pub struct TransferState {
     exports: Mutex<HashMap<String, SessionSlot>>,
+    imports: Mutex<HashMap<String, ImportSlot>>,
 }
 
 fn next_export_id() -> String {
     static COUNTER: AtomicU64 = AtomicU64::new(1);
     format!("exp-{}", COUNTER.fetch_add(1, Ordering::Relaxed))
+}
+
+fn next_import_id() -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
+    format!("imp-{}", COUNTER.fetch_add(1, Ordering::Relaxed))
 }
 
 /// 呼んだ拡張機能がセッションの持ち主か確かめる。違えば、セッションの存在を漏らさず `not_open`。
@@ -244,38 +261,78 @@ impl TransferState {
         self.exports.lock().map_err(lock_err)?.remove(session);
         Ok(())
     }
-}
 
-// ---- 取り込みの入口（中身は T039） ----
+    fn import_slot(&self, session: &str) -> Result<ImportSlot, IpcError> {
+        self.imports
+            .lock()
+            .map_err(lock_err)?
+            .get(session)
+            .cloned()
+            .ok_or_else(not_open_session)
+    }
 
-fn not_implemented() -> IpcError {
-    IpcError::reasoned("not_implemented", "not_implemented", "未実装です（T039）")
-}
+    /// 取り込みの入力を開く。権限 `fs.import` を確かめる。`location` は、ファイル形式ならファイル、
+    /// フォルダ形式ならフォルダ。戻り値は、セッション ID と、読める相対パスの一覧。
+    pub fn import_open(
+        &self,
+        rt: &ExtensionRuntime,
+        ext_id: &str,
+        porter_id: &str,
+        location: &str,
+        input: ImportInput,
+    ) -> Result<ImportOpened, IpcError> {
+        ext_require_permission(rt, ext_id, "fs.import")?;
+        let form = match input {
+            ImportInput::File => ImportForm::File,
+            ImportInput::Folder => ImportForm::Folder,
+        };
+        let mut sessions = self.imports.lock().map_err(lock_err)?;
+        if sessions.len() >= MAX_IMPORT_SESSIONS {
+            return Err(TransferError::LimitExceeded("開いている取り込みの数").into());
+        }
+        let session = ImportSession::open(&PathBuf::from(location), form)?;
+        let entries = session.entries().to_vec();
+        let id = next_import_id();
+        tracing::info!(extension = %ext_id, porter = %porter_id, session = %id, "取り込みを開いた");
+        sessions.insert(
+            id.clone(),
+            Arc::new(Mutex::new(Some(ImportInputSession {
+                owner: ext_id.to_owned(),
+                input: session,
+            }))),
+        );
+        Ok(ImportOpened {
+            session: id,
+            entries,
+        })
+    }
 
-/// 取り込みの入力を開く。権限 `fs.import` を確かめる（中身は T039）。
-pub fn import_open(
-    rt: &ExtensionRuntime,
-    ext_id: &str,
-    _porter_id: &str,
-    _location: &str,
-    _input: ImportInput,
-) -> Result<ImportOpened, IpcError> {
-    ext_require_permission(rt, ext_id, "fs.import")?;
-    Err(not_implemented())
-}
+    /// 読む。持ち主の権限を毎回確かめる。`rel_path` を省くのは、ファイル形式の入力そのもの。
+    pub fn import_read_file(
+        &self,
+        rt: &ExtensionRuntime,
+        ext_id: &str,
+        session: &str,
+        rel_path: Option<&str>,
+    ) -> Result<Vec<u8>, IpcError> {
+        let slot = self.import_slot(session)?;
+        let mut guard = slot.lock().map_err(lock_err)?;
+        let s = guard.as_mut().ok_or_else(not_open_session)?;
+        require_owner(&s.owner, ext_id)?;
+        ext_require_permission(rt, &s.owner, "fs.import")?;
+        Ok(s.input.read_file(rel_path)?)
+    }
 
-/// 取り込みの入力を読む（中身は T039）。
-pub fn import_read_file(
-    _ext_id: &str,
-    _session: &str,
-    _rel_path: Option<&str>,
-) -> Result<Vec<u8>, IpcError> {
-    Err(not_implemented())
-}
-
-/// 取り込みの入力を閉じる（中身は T039）。
-pub fn import_close(_ext_id: &str, _session: &str) -> Result<(), IpcError> {
-    Err(not_implemented())
+    /// 入力を閉じる。持ち主だけが閉じられる（持ち主でなければ `not_open`、何も閉じない）。
+    pub fn import_close(&self, ext_id: &str, session: &str) -> Result<(), IpcError> {
+        let slot = self.import_slot(session)?;
+        let mut guard = slot.lock().map_err(lock_err)?;
+        require_owner(&guard.as_ref().ok_or_else(not_open_session)?.owner, ext_id)?;
+        guard.take();
+        drop(guard);
+        self.imports.lock().map_err(lock_err)?.remove(session);
+        Ok(())
+    }
 }
 
 // ---- 取り込みの作業場（`project.write`） ----
@@ -453,28 +510,35 @@ pub mod ipc {
     #[specta::specta]
     pub fn import_open(
         rt: tauri::State<'_, ExtensionRuntime>,
+        state: tauri::State<'_, TransferState>,
         ext_id: String,
         porter_id: String,
         location: String,
         input: ImportInput,
     ) -> Result<ImportOpened, IpcError> {
-        super::import_open(&rt, &ext_id, &porter_id, &location, input)
+        state.import_open(&rt, &ext_id, &porter_id, &location, input)
     }
 
     #[tauri::command(async)]
     #[specta::specta]
     pub fn import_read_file(
+        rt: tauri::State<'_, ExtensionRuntime>,
+        state: tauri::State<'_, TransferState>,
         ext_id: String,
         session: String,
         rel_path: Option<String>,
     ) -> Result<Vec<u8>, IpcError> {
-        super::import_read_file(&ext_id, &session, rel_path.as_deref())
+        state.import_read_file(&rt, &ext_id, &session, rel_path.as_deref())
     }
 
     #[tauri::command(async)]
     #[specta::specta]
-    pub fn import_close(ext_id: String, session: String) -> Result<(), IpcError> {
-        super::import_close(&ext_id, &session)
+    pub fn import_close(
+        state: tauri::State<'_, TransferState>,
+        ext_id: String,
+        session: String,
+    ) -> Result<(), IpcError> {
+        state.import_close(&ext_id, &session)
     }
 
     #[tauri::command(async)]
@@ -883,15 +947,139 @@ mod tests {
         assert_ne!(code(&err), "");
     }
 
+    fn import_dir(e: &Env) -> PathBuf {
+        let dir = e._temp.0.join("in");
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("a.txt"), b"aa").unwrap();
+        std::fs::write(dir.join("sub/b.txt"), b"b").unwrap();
+        std::fs::write(e._temp.0.join("secret.txt"), b"secret").unwrap();
+        dir
+    }
+
     #[test]
-    fn import_session_entrances_check_the_permission_and_are_not_implemented_yet() {
+    fn import_folder_form_lists_and_reads_through_the_scoped_root() {
         let e = env(&["fs.import"], true);
-        let err = import_open(&e.rt, EXT, "p", "/x", ImportInput::File).unwrap_err();
-        assert_eq!(code(&err), "not_implemented");
-        assert!(err.message.contains("T039"));
-        let e = env(&["fs.import"], false);
-        let err = import_open(&e.rt, EXT, "p", "/x", ImportInput::File).unwrap_err();
+        let dir = import_dir(&e);
+        let opened = e
+            .transfer
+            .import_open(&e.rt, EXT, "p", dir.to_str().unwrap(), ImportInput::Folder)
+            .unwrap();
+        assert_eq!(opened.entries, vec!["a.txt", "sub/b.txt"]);
+        let s = &opened.session;
+        assert_eq!(
+            e.transfer
+                .import_read_file(&e.rt, EXT, s, Some("sub/b.txt"))
+                .unwrap(),
+            b"b"
+        );
+        let err = e
+            .transfer
+            .import_read_file(&e.rt, EXT, s, Some("../secret.txt"))
+            .unwrap_err();
+        assert_eq!(code(&err), "path_rejected");
+        assert!(err.message.contains("path_rejected:parent_traversal"));
+        e.transfer.import_close(EXT, s).unwrap();
+        assert_eq!(
+            code(&e.transfer.import_close(EXT, s).unwrap_err()),
+            "not_open"
+        );
+        assert_eq!(
+            code(
+                &e.transfer
+                    .import_read_file(&e.rt, EXT, s, Some("a.txt"))
+                    .unwrap_err()
+            ),
+            "not_open"
+        );
+    }
+
+    #[test]
+    fn import_file_form_lists_itself_and_reads_without_a_path() {
+        let e = env(&["fs.import"], true);
+        let dir = import_dir(&e);
+        let file = dir.join("a.txt");
+        let opened = e
+            .transfer
+            .import_open(&e.rt, EXT, "p", file.to_str().unwrap(), ImportInput::File)
+            .unwrap();
+        assert_eq!(opened.entries, vec!["a.txt"]);
+        assert_eq!(
+            e.transfer
+                .import_read_file(&e.rt, EXT, &opened.session, None)
+                .unwrap(),
+            b"aa"
+        );
+        let err = e
+            .transfer
+            .import_read_file(&e.rt, EXT, &opened.session, Some("b.txt"))
+            .unwrap_err();
+        assert!(err.message.contains("file_form_name_mismatch"));
+    }
+
+    #[test]
+    fn import_session_calls_from_another_extension_are_not_open() {
+        let e = env(&["fs.import"], true);
+        let dir = import_dir(&e);
+        let opened = e
+            .transfer
+            .import_open(&e.rt, EXT, "p", dir.to_str().unwrap(), ImportInput::Folder)
+            .unwrap();
+        let other = "com.example.other";
+        let s = &opened.session;
+        assert_eq!(
+            code(
+                &e.transfer
+                    .import_read_file(&e.rt, other, s, Some("a.txt"))
+                    .unwrap_err()
+            ),
+            "not_open"
+        );
+        assert_eq!(
+            code(&e.transfer.import_close(other, s).unwrap_err()),
+            "not_open"
+        );
+        // 持ち主のセッションは影響を受けない
+        assert_eq!(
+            e.transfer
+                .import_read_file(&e.rt, EXT, s, Some("a.txt"))
+                .unwrap(),
+            b"aa"
+        );
+        e.transfer.import_close(EXT, s).unwrap();
+    }
+
+    #[test]
+    fn import_requires_the_permission_every_time() {
+        let e = env(&["fs.import"], false); // 宣言はあるが同意がない
+        let err = e
+            .transfer
+            .import_open(&e.rt, EXT, "p", "/x", ImportInput::File)
+            .unwrap_err();
         assert_eq!(code(&err), "permission_denied");
+        let e = env(&[], true); // 宣言していない
+        let err = e
+            .transfer
+            .import_open(&e.rt, EXT, "p", "/x", ImportInput::File)
+            .unwrap_err();
+        assert_eq!(code(&err), "permission_denied");
+        // 開いたあとに権限が外れたら、読めない
+        let e = env(&["fs.import"], true);
+        let dir = import_dir(&e);
+        let opened = e
+            .transfer
+            .import_open(&e.rt, EXT, "p", dir.to_str().unwrap(), ImportInput::Folder)
+            .unwrap();
+        let serve = ServeState::new(
+            BlobStore::open(e._temp.0.join("data/blobs")).unwrap(),
+            PreviewCache::new(e._temp.0.join("cache/previews")),
+        );
+        crate::extension_commands::set_enabled(&e.rt, &serve, &e.project, EXT, false, &|_| {})
+            .expect("無効にできる");
+        assert!(
+            e.transfer
+                .import_read_file(&e.rt, EXT, &opened.session, Some("a.txt"))
+                .is_err()
+        );
     }
 
     // ---- エラーの変換 ----
@@ -996,6 +1184,28 @@ mod tests {
                 .undo_depth,
             1
         );
+    }
+
+    #[test]
+    fn staging_accepts_note_and_attribute_commands_with_project_write() {
+        let e = env(&["project.write"], true);
+        open_proj(&e);
+        let stage = import_stage_begin(&e.rt, &e.project, EXT, "取り込み").unwrap();
+        let commands = vec![
+            Command::SetAssetNote {
+                asset_id: "a".into(),
+                note: None,
+            },
+            Command::SetAssetAttributes {
+                asset_id: "a".into(),
+                attributes_json: "{}".into(),
+            },
+        ];
+        assert_eq!(
+            import_stage_append(&e.rt, &e.project, &stage, commands).unwrap(),
+            2
+        );
+        import_stage_abort(&e.rt, &e.project, &stage).unwrap();
     }
 
     #[test]

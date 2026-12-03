@@ -549,5 +549,20 @@
   "transfer.report.importFailed": "Import with \"{title}\" failed: {message}",
   "transfer.report.cancelled": "Cancelled.",
   "transfer.report.aborted": "Stopped because it did not respond.",
-  "transfer.report.skipped": "Skipped ({reason}): {count}"
+  "transfer.report.skipped": "Skipped ({reason}): {count}",
+  "transfer.import.formats": "Import formats",
+  "transfer.import.run": "Import",
+  "transfer.import.notice": "The project cannot be edited until the import finishes. The result is applied only if everything succeeds; if it fails, nothing changes. Afterwards, one Undo (Ctrl+Z) reverts it.",
+  "transfer.import.undoHint": "To revert this import, use Undo (Ctrl+Z) once.",
+  "transfer.cancel": "Cancel",
+  "transfer.reason.noSource": "Specify what to import.",
+  "transfer.source.file": "File to import",
+  "transfer.source.folder": "Folder to import",
+  "transfer.source.pickFile": "File to import",
+  "transfer.source.pickFolder": "Folder to import",
+  "transfer.source.extensions": "Supported extensions: {list}",
+  "transfer.confirm.leave": "Cancel the running export or import and close? An import leaves nothing behind.",
+  "transfer.confirm.saveDuringExport": "An export is running. Save now? The export continues.",
+  "transfer.status.importing": "Importing",
+  "transfer.status.editBlocked": "You cannot edit until the import finishes."
 }

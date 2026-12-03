@@ -83,4 +83,21 @@ describe("ウィンドウを閉じる", () => {
     release("cancel");
     await first;
   });
+
+  it("実行中の書き出し・取り込みがあって、中止しないなら、閉じない", async () => {
+    const guardLeave = vi.fn(async () => false);
+    const { deps, handle } = setup({ guardLeave });
+    await handle();
+    expect(guardLeave).toHaveBeenCalledTimes(1);
+    expect(deps.closeProject).not.toHaveBeenCalled();
+    expect(deps.destroyWindow).not.toHaveBeenCalled();
+  });
+
+  it("中止を承諾したら、そのまま閉じる", async () => {
+    const guardLeave = vi.fn(async () => true);
+    const { deps, handle } = setup({ guardLeave });
+    await handle();
+    expect(deps.closeProject).toHaveBeenCalledWith(null);
+    expect(deps.destroyWindow).toHaveBeenCalledTimes(1);
+  });
 });

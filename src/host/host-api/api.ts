@@ -8,7 +8,7 @@ import { readHandlers } from "./read";
 import { selectionHandlers } from "./selection-api";
 import { createSuggestHandlers } from "./suggest";
 import { createTransferHandlers } from "./transfer";
-import { createWriteHandlers } from "./write";
+import { createWriteHandlers, type ImportStagingControl } from "./write";
 
 export type { HostApiDeps } from "./api-types";
 
@@ -16,6 +16,8 @@ export interface HostApi {
   handle(request: HostRequest): Promise<unknown>;
   /** 拡張機能の枠がすべて無くなったとき（開いている transaction などを捨てる）。 */
   closeExtension(extId: string): void;
+  /** 取り込みの作業場への振り分け（実行の前後に `TransferHost` が呼ぶ）。 */
+  readonly importStaging: ImportStagingControl;
 }
 
 /** Rust の `IpcError`（`code`・`message`）を、拡張機能に返すエラーにする。 */
@@ -57,6 +59,7 @@ export function createHostApi(
   );
   return {
     closeExtension: (extId) => write.abortTransactions(extId),
+    importStaging: write.staging(deps.ipc),
     async handle(request) {
       try {
         // 門は、実装の有無によらず先に通す（宣言のない呼び出しは、何も起こさない）。

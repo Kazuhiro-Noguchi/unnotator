@@ -34,6 +34,7 @@ function setup(
   });
   const host: TransferRunHost = {
     runExport: vi.fn(async () => ({ written: 2, skipped: [] })),
+    runImport: vi.fn(async () => ({ created: 0, skipped: [] })),
     ...options.host,
   };
   let clock = 1000;

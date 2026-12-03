@@ -45,6 +45,7 @@ export function fakeEntries(count: number): ExtensionEntryDto[] {
       display_name: `Extension ${i}`,
       publisher: `Vendor ${i % 20}`,
       description: `説明 ${i}`,
+      porters: [],
       declared_permissions:
         i % 5 === 0 ? [{ permission: "python.spawn", risk: "code" }] : [],
     } as ExtensionEntryDto;

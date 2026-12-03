@@ -105,6 +105,20 @@ pub fn ext_check_method(rt: &ExtensionRuntime, ext_id: &str, method: &str) -> Re
     gate::check_method(&consent, &entry, method).map_err(IpcError::from)
 }
 
+/// 権限を、この拡張機能が持っているか（宣言・同意）。書き出し・取り込みの IPC が、最終の門として確かめる。
+pub fn ext_require_permission(
+    rt: &ExtensionRuntime,
+    ext_id: &str,
+    permission: &str,
+) -> Result<(), IpcError> {
+    let registry = rt.registry();
+    let entry = find_entry(&registry, ext_id)?;
+    let consent = rt.consent.lock().map_err(lock_err)?;
+    gate::check_permission(&consent, &entry, permission).map_err(|error| {
+        IpcError::reasoned("permission_denied", "permission_denied", &error.to_string())
+    })
+}
+
 /// 拡張機能から来たコマンドを検査し、`source` を拡張機能 ID に固定して返す。
 /// `Transaction` は中身を 1 つずつ検査する（入れ子は開かない）。
 pub fn authorize_command(

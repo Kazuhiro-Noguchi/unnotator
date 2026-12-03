@@ -33,6 +33,7 @@ function entry(id: string, name: string): ExtensionEntryDto {
     status: "enabled",
     installed_versions: ["1.0.0"],
     problems: [],
+    porters: [],
     declared_permissions: [],
   } as ExtensionEntryDto;
 }

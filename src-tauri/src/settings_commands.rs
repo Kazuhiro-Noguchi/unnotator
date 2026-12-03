@@ -249,8 +249,8 @@ mod tests {
     #[test]
     fn the_core_key_table_is_exposed_with_defaults() {
         let table = keys();
-        // assets.* の 4 項目と、画面の設定 ui.* の 8 項目（006 の 6 項目と、007 の ui.explorer、011 の ui.logLevel）、分類の設定 core.* の 1 項目（008）、既定のエディターの core.editors.default（009）。
-        assert_eq!(table.len(), 14);
+        // assets.* の 4 項目と、画面の設定 ui.* の 9 項目（006 の 6 項目と、007 の ui.explorer、011 の ui.logLevel、012 の ui.porterOptions）、分類の設定 core.* の 1 項目（008）、既定のエディターの core.editors.default（009）。
+        assert_eq!(table.len(), 15);
         assert!(
             table
                 .iter()

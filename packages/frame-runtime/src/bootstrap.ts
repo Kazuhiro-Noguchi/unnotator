@@ -133,6 +133,55 @@ export function startFrame(deps: FrameDeps): () => void {
       }
     };
 
+    /**
+     * 書き出し・取り込みの文脈（`ExportContext`・`ImportContext`）を組み立てる。
+     * 本体からは素の値（と `session`）だけが来る。書き込み・読み込みは、本体の Host API を呼ぶ。
+     * 出力先・入力元は選べない（`session` と相対パスだけを渡す）。
+     */
+    function porterContext(
+      arg: { kind: string; member?: string; args?: unknown[] },
+      signal: AbortSignal,
+    ): Record<string, unknown> | null {
+      const isExport = arg.kind === "exporters" && arg.member === "export";
+      const isImport = arg.kind === "importers" && arg.member === "import";
+      const raw = arg.args?.[0];
+      if (!(isExport || isImport) || typeof raw !== "object" || raw === null)
+        return null;
+      const { session, ...rest } = raw as Record<string, unknown>;
+      const progress = (fraction: number, message?: string) => {
+        post({
+          t: "rep",
+          kind: "progress",
+          v: {
+            session,
+            ...(typeof fraction === "number" && Number.isFinite(fraction)
+              ? { fraction }
+              : {}),
+            ...(typeof message === "string" ? { message } : {}),
+          },
+        });
+      };
+      if (isExport)
+        return {
+          ...rest,
+          signal,
+          progress,
+          writeFile: async (relPath: string, data: string | ArrayBuffer) => {
+            await request("export.writeFile", [session, relPath, data]);
+          },
+        };
+      return {
+        ...rest,
+        signal,
+        progress,
+        readFile: (relPath?: string) =>
+          request(
+            "import.readFile",
+            relPath === undefined ? [session] : [session, relPath],
+          ) as Promise<ArrayBuffer>,
+      };
+    }
+
     async function answer(id: number, m: string, a: unknown): Promise<void> {
       try {
         let v: unknown;
@@ -149,7 +198,9 @@ export function startFrame(deps: FrameDeps): () => void {
           if (typeof token === "string") {
             const controller = new AbortController();
             controllers.set(token, controller);
-            args.push(controller.signal);
+            const porter = porterContext(arg, controller.signal);
+            if (porter !== null) args[0] = porter;
+            else args.push(controller.signal);
           }
           try {
             v = await registry.invoke(arg.kind, arg.localId, arg.member, args);

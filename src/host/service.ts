@@ -2,7 +2,7 @@
 // 裏の枠の生成・`activate` の完了待ち・終了処理を結ぶ。
 import { format, t } from "../i18n";
 import { ActivationManager, type ExtensionDescriptor } from "./activation";
-import type { HostRequest } from "./channel";
+import type { HostRequest, ReportKind } from "./channel";
 import {
   createFrameManager,
   type Frame,
@@ -53,6 +53,8 @@ export interface ExtensionHostDeps {
   onFrameRemove?: FrameManagerOptions["onRemove"];
   /** 枠の `host.log` の報告（拡張機能 ID つき）。 */
   onLog?(extensionId: string, value: unknown): void;
+  /** 枠の書き出し・取り込みの進捗の報告（`{ session, fraction?, message? }`）。 */
+  onProgress?(extensionId: string, value: unknown): void;
   /** 拡張機能ごとのログ・失敗・拒否・警告の記録（問題ビュー。FR-022）。 */
   record?(record: IsolationRecord): void;
   /**
@@ -210,15 +212,13 @@ export function createExtensionHost(deps: ExtensionHostDeps): ExtensionHost {
       ),
   });
 
-  const onReport = (
-    frame: Frame,
-    kind: "error" | "log" | "ready",
-    value: unknown,
-  ) => {
+  const onReport = (frame: Frame, kind: ReportKind, value: unknown) => {
     const waiter = waiters.get(frame.extensionId);
     if (kind === "log") {
       deps.onLog?.(frame.extensionId, value);
       isolation.fail(frame.extensionId, "log" satisfies FailureKind, value);
+    } else if (kind === "progress") {
+      deps.onProgress?.(frame.extensionId, value);
     } else if (kind === "ready") {
       waiter?.resolve();
     } else if (kind === "error") {

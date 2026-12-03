@@ -50,6 +50,7 @@ pub struct ResolvedScope {
 pub struct TypeCount {
     /// アノテーション種別の ID（不透明な文字列）。
     pub r#type: String,
+    #[cfg_attr(feature = "specta", specta(type = f64))]
     pub count: u64,
 }
 

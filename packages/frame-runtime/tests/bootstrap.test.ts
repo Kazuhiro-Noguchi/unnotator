@@ -406,6 +406,132 @@ describe("startFrame: 画面の枠（エディター・ビュー・プレビュ�
   });
 });
 
+describe("startFrame: 書き出し・取り込みの文脈", () => {
+  const invokeMsg = (
+    id: number,
+    kind: string,
+    member: string,
+    ctx: object,
+  ) => ({
+    t: "call",
+    id,
+    m: "invoke",
+    a: { kind, localId: "csv", member, args: [ctx], withSignal: "tok" },
+  });
+
+  it("export: 素の値に signal・progress・writeFile を足し、session を隠して呼ぶ", async () => {
+    let seen: Record<string, unknown> | undefined;
+    const s = setup(async () => ({
+      activate: (h: {
+        exporters: { register(id: string, impl: object): void };
+      }) => {
+        h.exporters.register("csv", {
+          export: async (
+            ctx: Record<string, unknown> & {
+              writeFile(p: string, d: string): Promise<void>;
+              progress(f: number, m?: string): void;
+            },
+          ) => {
+            seen = ctx;
+            ctx.progress(0.5, "half");
+            await ctx.writeFile("a.txt", "hi");
+            return { written: 1, skipped: [] };
+          },
+        });
+      },
+    }));
+    cleanups.push(s.close);
+    s.deliver(s.init);
+    await s.settle();
+    s.channel.port1.onmessage = (event) => {
+      const m = event.data as Sent;
+      s.received.push(m);
+      if (m.t === "req")
+        s.channel.port1.postMessage({ t: "res", id: m.id, ok: true, v: null });
+    };
+    s.channel.port1.postMessage(
+      invokeMsg(5, "exporters", "export", {
+        assetIds: ["a1"],
+        labelIds: null,
+        destination: "/out",
+        options: { x: 1 },
+        session: "s1",
+      }),
+    );
+    await s.settle();
+    expect(Object.keys(seen ?? {}).sort()).toEqual([
+      "assetIds",
+      "destination",
+      "labelIds",
+      "options",
+      "progress",
+      "signal",
+      "writeFile",
+    ]);
+    expect(s.received).toContainEqual({
+      t: "rep",
+      kind: "progress",
+      v: { session: "s1", fraction: 0.5, message: "half" },
+    });
+    expect(s.received).toContainEqual(
+      expect.objectContaining({
+        t: "req",
+        m: "export.writeFile",
+        a: ["s1", "a.txt", "hi"],
+      }),
+    );
+    expect(s.received).toContainEqual({
+      t: "res",
+      id: 5,
+      ok: true,
+      v: { written: 1, skipped: [] },
+    });
+  });
+
+  it("import: readFile は import.readFile を呼ぶ。abort の call で signal が中断する", async () => {
+    let signal: AbortSignal | undefined;
+    const s = setup(async () => ({
+      activate: (h: {
+        importers: { register(id: string, impl: object): void };
+      }) => {
+        h.importers.register("csv", {
+          import: (ctx: {
+            signal: AbortSignal;
+            readFile(p?: string): Promise<ArrayBuffer>;
+          }) => {
+            signal = ctx.signal;
+            void ctx.readFile();
+            return new Promise(() => {});
+          },
+        });
+      },
+    }));
+    cleanups.push(s.close);
+    s.deliver(s.init);
+    await s.settle();
+    s.channel.port1.postMessage(
+      invokeMsg(6, "importers", "import", {
+        source: "/in",
+        options: {},
+        session: "s2",
+      }),
+    );
+    await s.settle();
+    expect(s.received).toContainEqual(
+      expect.objectContaining({ t: "req", m: "import.readFile", a: ["s2"] }),
+    );
+    expect(signal?.aborted).toBe(false);
+    s.channel.port1.postMessage({
+      t: "call",
+      id: 7,
+      m: "abort",
+      a: { token: "tok" },
+    });
+    await s.settle();
+    expect(signal?.aborted).toBe(true);
+  });
+});
+
 describe("startFrame: ping", () => {
   it("本体の ping に、拡張機能の処理を待たずに答える", async () => {
     const s = setup(async () => ({ activate: vi.fn() }));

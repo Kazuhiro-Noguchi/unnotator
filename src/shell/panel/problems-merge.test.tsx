@@ -67,6 +67,7 @@ function entry(
       detail: null,
       ...p,
     })),
+    porters: [],
     declared_permissions: [],
   } as ExtensionEntryDto;
 }

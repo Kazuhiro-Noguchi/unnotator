@@ -12,6 +12,7 @@ pub mod query_commands;
 pub mod selftest;
 pub mod settings_commands;
 pub mod tree_commands;
+pub mod transfer_commands;
 pub mod trust_commands;
 pub mod unno_protocol;
 
@@ -122,6 +123,19 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             settings_commands::settings_warnings,
             settings_commands::settings_reload,
             settings_commands::extensions_check,
+            transfer_commands::ipc::transfer_resolve_scope,
+            transfer_commands::ipc::transfer_type_counts,
+            transfer_commands::ipc::export_open,
+            transfer_commands::ipc::export_write_file,
+            transfer_commands::ipc::export_finish,
+            transfer_commands::ipc::export_abort,
+            transfer_commands::ipc::import_open,
+            transfer_commands::ipc::import_read_file,
+            transfer_commands::ipc::import_close,
+            transfer_commands::ipc::import_stage_begin,
+            transfer_commands::ipc::import_stage_append,
+            transfer_commands::ipc::import_stage_commit,
+            transfer_commands::ipc::import_stage_abort,
             trust_commands::trust_status,
             trust_commands::trust_set,
             trust_commands::trust_list,
@@ -139,7 +153,8 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             extension_commands::ExtensionOutputEvent,
             python_commands::PythonStateEvent,
             python_commands::PythonProgressEvent,
-            python_commands::PythonJobEvent
+            python_commands::PythonJobEvent,
+            transfer_commands::TransferLock
         ])
 }
 
@@ -224,6 +239,7 @@ pub fn run() {
                         .with_user_settings_dir(user_settings),
                 );
                 app.manage(selftest::SelfTest::default());
+                app.manage(transfer_commands::TransferState::default());
                 // `unno://` の配信（ブロブの置き場は、起動のたびに空にする）
                 let paths = app_paths(app)?;
                 let blobs = unnotator_core::serve::BlobStore::open(paths.blobs_dir())?;

@@ -7,6 +7,7 @@ import { HostApiError } from "./permissions";
 import { readHandlers } from "./read";
 import { selectionHandlers } from "./selection-api";
 import { createSuggestHandlers } from "./suggest";
+import { createTransferHandlers } from "./transfer";
 import { createWriteHandlers } from "./write";
 
 export type { HostApiDeps } from "./api-types";
@@ -50,6 +51,7 @@ export function createHostApi(
     write.handlers,
     createMiscHandlers(),
     selectionHandlers,
+    createTransferHandlers(),
     createSuggestHandlers(write.buildCreate),
     ...extra,
   );

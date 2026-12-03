@@ -187,6 +187,22 @@ export interface HostIpc {
   ): Promise<{ bytes: number[]; done: boolean }>;
   /** Python 要求のキャンセル（Rust の `ext_python_cancel`）。終わった・存在しない鍵は、何もせず成功する。 */
   pythonCancel(extId: string, requestKey: string): Promise<void>;
+  /**
+   * 書き出しの一時の場所へ書く（Rust の `export_write_file`）。持ち主は、開いたときの拡張機能（Rust 側が保持する）。
+   * `extId` は経路から決めたもの。Rust の IPC へ渡し、セッションの持ち主と突き合わせる（違えば `not_open`）。
+   */
+  exportWriteFile(
+    extId: string,
+    session: string,
+    relPath: string,
+    data: number[],
+  ): Promise<void>;
+  /** 取り込みの入力を読む（Rust の `import_read_file`）。`relPath` が `null` なら、ファイル形式の入力そのもの。 */
+  importReadFile(
+    extId: string,
+    session: string,
+    relPath: string | null,
+  ): Promise<number[]>;
   log(extId: string, level: string, message: string): Promise<void>;
 }
 
@@ -236,6 +252,11 @@ export const realHostIpc: HostIpc = {
   pythonCancel: async (extId, requestKey) => {
     await commands.extPythonCancel(extId, requestKey);
   },
+  exportWriteFile: async (extId, session, relPath, data) => {
+    await commands.exportWriteFile(extId, session, relPath, data);
+  },
+  importReadFile: (extId, session, relPath) =>
+    commands.importReadFile(extId, session, relPath),
   log: async (extId, level, message) => {
     await commands.extLog(extId, level, message);
   },

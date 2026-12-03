@@ -525,6 +525,47 @@ body {
 					else p.reject(Object.assign(new Error(String(data.msg ?? "")), { code: String(data.code ?? "Internal") }));
 				} else if (data.t === "call" && typeof data.id === "number") answer(data.id, String(data.m), data.a);
 			};
+			/**
+			* 書き出し・取り込みの文脈（`ExportContext`・`ImportContext`）を組み立てる。
+			* 本体からは素の値（と `session`）だけが来る。書き込み・読み込みは、本体の Host API を呼ぶ。
+			* 出力先・入力元は選べない（`session` と相対パスだけを渡す）。
+			*/
+			function porterContext(arg, signal) {
+				const isExport = arg.kind === "exporters" && arg.member === "export";
+				const isImport = arg.kind === "importers" && arg.member === "import";
+				const raw = arg.args?.[0];
+				if (!(isExport || isImport) || typeof raw !== "object" || raw === null) return null;
+				const { session, ...rest } = raw;
+				const progress = (fraction, message) => {
+					post({
+						t: "rep",
+						kind: "progress",
+						v: {
+							session,
+							...typeof fraction === "number" && Number.isFinite(fraction) ? { fraction } : {},
+							...typeof message === "string" ? { message } : {}
+						}
+					});
+				};
+				if (isExport) return {
+					...rest,
+					signal,
+					progress,
+					writeFile: async (relPath, data) => {
+						await request("export.writeFile", [
+							session,
+							relPath,
+							data
+						]);
+					}
+				};
+				return {
+					...rest,
+					signal,
+					progress,
+					readFile: (relPath) => request("import.readFile", relPath === void 0 ? [session] : [session, relPath])
+				};
+			}
 			async function answer(id, m, a) {
 				try {
 					let v;
@@ -535,7 +576,9 @@ body {
 						if (typeof token === "string") {
 							const controller = new AbortController();
 							controllers.set(token, controller);
-							args.push(controller.signal);
+							const porter = porterContext(arg, controller.signal);
+							if (porter !== null) args[0] = porter;
+							else args.push(controller.signal);
 						}
 						try {
 							v = await registry.invoke(arg.kind, arg.localId, arg.member, args);

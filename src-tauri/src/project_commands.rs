@@ -159,11 +159,28 @@ impl IpcError {
     }
 }
 
+impl IpcError {
+    /// 取り込み・書き出しの理由コードつきの失敗。`message` は JSON（`{ message, reason }`。011 の導入の失敗と同じ流儀）。
+    pub fn reasoned(code: &str, reason: &str, message: &str) -> Self {
+        Self {
+            code: code.to_owned(),
+            message: serde_json::json!({ "message": message, "reason": reason }).to_string(),
+        }
+    }
+}
+
 impl From<StoreError> for IpcError {
     fn from(error: StoreError) -> Self {
-        Self {
-            code: error.code().to_owned(),
-            message: error.to_string(),
+        match &error {
+            // 理由コード（`import_in_progress` など）を `message` の `reason` に入れる。
+            StoreError::Busy { reason } => Self::reasoned(error.code(), reason, &error.to_string()),
+            StoreError::StagingLimit { .. } | StoreError::SizeLimit(_) => {
+                Self::reasoned(error.code(), error.code(), &error.to_string())
+            }
+            _ => Self {
+                code: error.code().to_owned(),
+                message: error.to_string(),
+            },
         }
     }
 }
@@ -271,6 +288,13 @@ pub fn open_project(
 ) -> Result<OpenResult, IpcError> {
     let mut guard = lock(state)?;
     match &*guard {
+        // 取り込み中は、開いているプロジェクトを手放せない（`open` は静的関数で、ストアが拒めないのでここで見る）
+        Slot::Open(store) if store.edit_lock().is_some() => {
+            return Err(StoreError::Busy {
+                reason: unnotator_core::project::IMPORT_IN_PROGRESS.to_owned(),
+            }
+            .into());
+        }
         Slot::Open(_) => return Err(StoreError::AlreadyOpen.into()),
         // 復元待ちのまま別のプロジェクトを開くと、待っていた候補は選ばれずに手放される（作業用データは残る）
         Slot::Pending(..) => *guard = Slot::Empty,

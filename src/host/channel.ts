@@ -11,13 +11,16 @@ export const CHANNEL_LIMITS = {
   timeoutMs: 30_000,
 } as const;
 
+/** 枠から本体への報告の種類。`progress` は書き出し・取り込みの進捗（T021）。 */
+export type ReportKind = "error" | "log" | "ready" | "progress";
+
 export type Envelope =
   | { t: "req"; id: number; m: string; a: unknown }
   | { t: "res"; id: number; ok: true; v: unknown }
   | { t: "res"; id: number; ok: false; code: string; msg: string; d?: unknown }
   | { t: "call"; id: number; m: string; a: unknown }
   | { t: "ev"; k: string; v: unknown }
-  | { t: "rep"; kind: "error" | "log" | "ready"; v: unknown };
+  | { t: "rep"; kind: ReportKind; v: unknown };
 
 export type RejectReason =
   | "badShape"
@@ -160,7 +163,12 @@ export function inspectEnvelope(
         break;
       }
       case "rep": {
-        if (raw.kind !== "error" && raw.kind !== "log" && raw.kind !== "ready")
+        if (
+          raw.kind !== "error" &&
+          raw.kind !== "log" &&
+          raw.kind !== "ready" &&
+          raw.kind !== "progress"
+        )
           throw new Rejection("badShape");
         envelope = { t: "rep", kind: raw.kind, v: raw.v };
         break;
@@ -228,7 +236,7 @@ export interface HostChannelOptions {
   methods: ReadonlySet<string>;
   handle: (request: HostRequest) => Promise<unknown>;
   onReject?: (reason: RejectReason) => void;
-  onReport?: (kind: "error" | "log" | "ready", value: unknown) => void;
+  onReport?: (kind: ReportKind, value: unknown) => void;
   now?: () => number;
   timeoutMs?: number;
 }

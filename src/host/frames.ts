@@ -6,6 +6,7 @@ import {
   type HostRequest,
   type PortLike,
   type RejectReason,
+  type ReportKind,
 } from "./channel";
 
 export type FrameRole = "background" | "editor" | "view" | "preview";
@@ -49,7 +50,7 @@ export interface CreateFrameOptions {
   container: HTMLElement;
   init: FrameInit;
   /** この枠だけの報告の受け口（画面の枠が、準備の完了・失敗を知るため）。 */
-  onReport?: (kind: "error" | "log" | "ready", value: unknown) => void;
+  onReport?: (kind: ReportKind, value: unknown) => void;
   /** 枠が取り除かれたとき（`remove` / `removeAll`）。 */
   onRemoved?: () => void;
 }
@@ -60,11 +61,7 @@ export interface FrameManagerOptions {
   base: string;
   /** 枠からの Host API の呼び出し。送り主は port で決まった拡張機能 ID。 */
   handle: (request: HostRequest) => Promise<unknown>;
-  onReport?: (
-    frame: Frame,
-    kind: "error" | "log" | "ready",
-    value: unknown,
-  ) => void;
+  onReport?: (frame: Frame, kind: ReportKind, value: unknown) => void;
   /** 枠からのメッセージを検査で拒んだとき（枠ごとの拒否の記録に使う）。 */
   onReject?: (frame: Frame, reason: RejectReason) => void;
   /** 枠ができた・取り除かれたとき（写しの購読などを結ぶ）。例外は枠の操作に影響させない。 */

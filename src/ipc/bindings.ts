@@ -128,6 +128,20 @@ export const commands = {
 	settingsWarnings: (options?: InvokeOptions) => __TAURI_INVOKE<SettingsIssue[]>("settings_warnings", undefined, options),
 	settingsReload: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("settings_reload", undefined, options),
 	extensionsCheck: (installed: InstalledExtension[], options?: InvokeOptions) => __TAURI_INVOKE<ExtensionCheck>("extensions_check", { installed }, options),
+	transferResolveScope: (scope: TransferScope_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ResolvedScope>("transfer_resolve_scope", { scope }, options),
+	transferTypeCounts: (scope: TransferScope_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TypeCount[]>("transfer_type_counts", { scope }, options),
+	exportOpen: (extId: string, porterId: string, location: string, output: ExportOutput, overwriteConfirmed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<ExportOpened>("export_open", { extId, porterId, location, output, overwriteConfirmed }, options),
+	exportWriteFile: (extId: string, session: string, relPath: string, data: number[], options?: InvokeOptions) => __TAURI_INVOKE<null>("export_write_file", { extId, session, relPath, data }, options),
+	exportFinish: (extId: string, session: string, options?: InvokeOptions) => __TAURI_INVOKE<ExportDone>("export_finish", { extId, session }, options),
+	exportAbort: (extId: string, session: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("export_abort", { extId, session }, options),
+	importOpen: (extId: string, porterId: string, location: string, input: ImportInput, options?: InvokeOptions) => __TAURI_INVOKE<ImportOpened>("import_open", { extId, porterId, location, input }, options),
+	importReadFile: (extId: string, session: string, relPath: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number[]>("import_read_file", { extId, session, relPath }, options),
+	importClose: (extId: string, session: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("import_close", { extId, session }, options),
+	importStageBegin: (extId: string, label: string, options?: InvokeOptions) => __TAURI_INVOKE<StageBegun>("import_stage_begin", { extId, label }, options),
+	importStageAppend: (stage: string, commands: Command_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<Staged>("import_stage_append", { stage, commands }, options),
+	/**  確定。成功なら `project://changed`（`ProjectChanged`）は、ストアの購読者が出す。失敗でも、作業場は捨てられる。 */
+	importStageCommit: (stage: string, options?: InvokeOptions) => __TAURI_INVOKE<ChangeSet>("import_stage_commit", { stage }, options),
+	importStageAbort: (stage: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("import_stage_abort", { stage }, options),
 	trustStatus: (folder: string, options?: InvokeOptions) => __TAURI_INVOKE<TrustStatusDto>("trust_status", { folder }, options),
 	trustSet: (folder: string, trusted: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("trust_set", { folder, trusted }, options),
 	trustList: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("trust_list", undefined, options),
@@ -148,6 +162,7 @@ export const events = {
 	pythonStateEvent: makeEvent<PythonStateEvent_Serialize, PythonStateEvent_Deserialize>("python-state-event"),
 	scanProgressEvent: makeEvent<ScanProgressEvent, ScanProgressEvent>("scan-progress-event"),
 	settingsChangedEvent: makeEvent<SettingsChangedEvent, SettingsChangedEvent>("settings-changed-event"),
+	transferLock: makeEvent<TransferLock_Serialize, TransferLock_Deserialize>("transfer://lock"),
 };
 
 /* Types */
@@ -334,6 +349,15 @@ export type AssetRow_Serialize = {
 	missing: boolean,
 };
 
+/**  対象のアセット。 */
+export type AssetScope = 
+/**  すべて。 */
+"all" | 
+/**  完了のみ（`status = 'done'`）。 */
+"done" | 
+/**  選んだアセットの ID。 */
+{ selected: string[] };
+
 /**  サイズと更新時刻。走査が写しを取った時点の値と、いまの行を比べて、食い違うものを飛ばすために使う。 */
 export type AssetStamp = {
 	/**  2^53 未満なので、TS の `number` で欠けない。 */
@@ -482,6 +506,18 @@ export type ExpandedAsset_Serialize = {
 	asset_id: string,
 	item_total: number | null,
 };
+
+export type ExportDone = {
+	files: number,
+	bytes: number | null,
+};
+
+export type ExportOpened = {
+	session: string,
+};
+
+/**  書き出しの形。 */
+export type ExportOutput = "file" | "folder";
 
 /**  アノテーションの 1 行（`selector_json` を含む）。 */
 export type ExtAnnotation = ExtAnnotation_Serialize | ExtAnnotation_Deserialize;
@@ -733,6 +769,8 @@ export type ExtensionEntryDto_Deserialize = {
 	changelog?: string | null,
 	/**  宣言した権限と、その強さ（一覧の 1 回の呼び出しで足りるようにする）。 */
 	declared_permissions: PermissionInfoDto[],
+	/**  マニフェストの `exporters` / `importers`（契約の `porter` の写し。有効なときだけ）。 */
+	porters: PorterDto_Deserialize[],
 };
 
 export type ExtensionEntryDto_Serialize = {
@@ -766,6 +804,8 @@ export type ExtensionEntryDto_Serialize = {
 	changelog: string | null,
 	/**  宣言した権限と、その強さ（一覧の 1 回の呼び出しで足りるようにする）。 */
 	declared_permissions: PermissionInfoDto[],
+	/**  マニフェストの `exporters` / `importers`（契約の `porter` の写し。有効なときだけ）。 */
+	porters: PorterDto_Serialize[],
 };
 
 /**  拡張機能の出力が増えた（100 ms にまとめる）。 */
@@ -825,6 +865,14 @@ export type GroupRow_Serialize = {
 	source: string,
 	/**  `position` 順のアノテーション ID。 */
 	members: string[],
+};
+
+/**  取り込みの形。 */
+export type ImportInput = "file" | "folder";
+
+export type ImportOpened = {
+	session: string,
+	entries: string[],
 };
 
 /**  導入前の検査で見える権限の 1 件。 */
@@ -1199,6 +1247,41 @@ export type PluginScope =
 /**  アイテム（`scope_id` は `<アセット ID>/<アイテムのキー>`）。 */
 "item";
 
+/**  マニフェストの `porter` の写し（012）。`title` は解決済みの文字、`annotation_types` は完全な名前。 */
+export type PorterDto = PorterDto_Serialize | PorterDto_Deserialize;
+
+/**  マニフェストの `porter` の写し（012）。`title` は解決済みの文字、`annotation_types` は完全な名前。 */
+export type PorterDto_Deserialize = {
+	/**  `export` / `import` */
+	kind: string,
+	id: string,
+	title: string,
+	file_extensions: string[],
+	/**  `file` / `folder` */
+	output: string,
+	annotation_types?: string[] | null,
+	includes_relations: boolean,
+	includes_groups: boolean,
+	/**  設定フォームの JSON Schema（JSON のテキスト。`ProblemDto.detail` と同じ扱い。無ければ `None`）。 */
+	options_schema?: string | null,
+};
+
+/**  マニフェストの `porter` の写し（012）。`title` は解決済みの文字、`annotation_types` は完全な名前。 */
+export type PorterDto_Serialize = {
+	/**  `export` / `import` */
+	kind: string,
+	id: string,
+	title: string,
+	file_extensions: string[],
+	/**  `file` / `folder` */
+	output: string,
+	annotation_types: string[] | null,
+	includes_relations: boolean,
+	includes_groups: boolean,
+	/**  設定フォームの JSON Schema（JSON のテキスト。`ProblemDto.detail` と同じ扱い。無ければ `None`）。 */
+	options_schema: string | null,
+};
+
 export type ProblemDto = ProblemDto_Serialize | ProblemDto_Deserialize;
 
 export type ProblemDto_Deserialize = {
@@ -1433,6 +1516,13 @@ export type RequiredExtension = {
 	version: string,
 };
 
+/**  `resolve_scope` の結果。 */
+export type ResolvedScope = {
+	asset_ids: string[],
+	/**  10 万件を超えたとき true（先頭の 10 万件だけを返す）。 */
+	truncated: boolean,
+};
+
 /**  開いているプロジェクトの、未保存の状態。画面が●を切り替えるのに使う。 */
 export type SaveState = SaveState_Serialize | SaveState_Deserialize;
 
@@ -1549,6 +1639,14 @@ export type Skipped = {
 /**  実効値が、どの段のものか。 */
 export type Source = "project" | "user" | "default";
 
+export type StageBegun = {
+	stage: string,
+};
+
+export type Staged = {
+	staged: number,
+};
+
 export type Status = "todo" | "in_progress" | "done" | "review";
 
 /**  アノテーションの対象。 */
@@ -1586,6 +1684,38 @@ export type Target_Deserialize = {
 export type Target_Serialize = {
 	asset_id: string,
 	item: ItemRef | null,
+};
+
+/**  編集の抑止の変化。画面が `transferRunning` を更新する。 */
+export type TransferLock = TransferLock_Serialize | TransferLock_Deserialize;
+
+/**  編集の抑止の変化。画面が `transferRunning` を更新する。 */
+export type TransferLock_Deserialize = {
+	locked: boolean,
+	owner?: string | null,
+};
+
+/**  編集の抑止の変化。画面が `transferRunning` を更新する。 */
+export type TransferLock_Serialize = {
+	locked: boolean,
+	owner: string | null,
+};
+
+/**  書き出しの対象。 */
+export type TransferScope = TransferScope_Serialize | TransferScope_Deserialize;
+
+/**  書き出しの対象。 */
+export type TransferScope_Deserialize = {
+	assets: AssetScope,
+	/**  `None` はすべて。ID の列なら、そのラベルのアノテーションだけ（アセットは、1 件以上持つもの）。 */
+	labelIds?: string[] | null,
+};
+
+/**  書き出しの対象。 */
+export type TransferScope_Serialize = {
+	assets: AssetScope,
+	/**  `None` はすべて。ID の列なら、そのラベルのアノテーションだけ（アセットは、1 件以上持つもの）。 */
+	labelIds: string[] | null,
 };
 
 export type TreeFilter = TreeFilter_Serialize | TreeFilter_Deserialize;
@@ -1649,6 +1779,13 @@ export type TrustStatusDto = {
 	trusted: boolean,
 	/**  導入済み（`Origin::Installed`）の拡張機能の数。導入ゼロなら聞かない、の判定に使う。 */
 	installed_count: number,
+};
+
+/**  種別ごとの件数。0 件の種別は返さない。 */
+export type TypeCount = {
+	/**  アノテーション種別の ID（不透明な文字列）。 */
+	type: string,
+	count: number | null,
 };
 
 export type UndoState = {

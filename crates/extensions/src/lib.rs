@@ -18,6 +18,7 @@ pub mod registry;
 pub mod resolve;
 pub mod state;
 pub mod store;
+pub mod transfer;
 pub mod trust;
 
 pub use error::ExtensionError;

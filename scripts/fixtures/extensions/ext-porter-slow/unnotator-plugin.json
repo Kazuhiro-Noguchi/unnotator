@@ -1,0 +1,36 @@
+{
+  "id": "com.unitos.ext-porter-slow",
+  "version": "1.0.0",
+  "displayName": "porter 試験（遅い）",
+  "publisher": "unitos",
+  "engines": {
+    "unnotator": "^0.0.1"
+  },
+  "main": "dist/index.js",
+  "activationEvents": ["onExport", "onImport"],
+  "permissions": ["project.read", "project.write", "fs.export", "fs.import"],
+  "contributes": {
+    "exporters": [
+      {
+        "id": "cancellable",
+        "title": "遅い（キャンセルに応じる）",
+        "fileExtensions": [".txt"],
+        "output": "file"
+      },
+      {
+        "id": "stubborn",
+        "title": "遅い（キャンセルに応じない）",
+        "fileExtensions": [".txt"],
+        "output": "file"
+      }
+    ],
+    "importers": [
+      {
+        "id": "cancellable",
+        "title": "遅い取り込み（キャンセルに応じる）",
+        "fileExtensions": [".txt"],
+        "output": "file"
+      }
+    ]
+  }
+}

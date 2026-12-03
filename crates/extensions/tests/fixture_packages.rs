@@ -185,3 +185,25 @@ fn ext_engine_asks_for_an_api_version_the_app_does_not_have() {
     assert_ne!(m.engine_range, unnotator_extensions::EXTENSION_API_VERSION);
     assert!(m.engine_range.starts_with("^9"), "{}", m.engine_range);
 }
+
+#[test]
+fn the_012_porter_fixtures_install_and_scan() {
+    for name in [
+        "ext-porter-ok",
+        "ext-porter-slow",
+        "ext-porter-bad",
+        "ext-porter-nosupport",
+    ] {
+        let (_tmp, paths, result) = install_011(name);
+        result.unwrap_or_else(|e| panic!("{name}: {e}"));
+        let m = scanned_manifest(&paths, name);
+        assert!(m.raw.get("publisher").is_some(), "{name}: publisher");
+        assert!(
+            m.permissions.iter().any(|p| p == "fs.export"),
+            "{name}: {:?}",
+            m.permissions
+        );
+        let exporters = m.raw["contributes"]["exporters"].as_array().unwrap();
+        assert!(!exporters.is_empty(), "{name}: exporters");
+    }
+}

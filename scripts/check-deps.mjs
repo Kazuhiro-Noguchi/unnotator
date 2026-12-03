@@ -179,6 +179,27 @@ export function checkExtensionsPortSource(file, source) {
   return problems;
 }
 
+/**
+ * 012: Backstage と取り込み・書き出しの画面・ストア（`src/shell/{backstage,transfer}/`）は、
+ * `ipc` から値を直接 import しない。`src/shell/transfer/port.ts` だけが例外。型の import は許す。
+ */
+export function checkTransferPortSource(file, source) {
+  if (/\.test\.(ts|tsx)$/.test(file)) return [];
+  if (!/^src\/shell\/(backstage|transfer)\//.test(file)) return [];
+  if (file === "src/shell/transfer/port.ts") return [];
+  const problems = [];
+  const importPattern =
+    /import\s+(type\s+)?[^;]*?from\s+["']((?:\.\.?\/)+ipc(?:\/[^"']*)?)["']/gs;
+  for (const match of source.matchAll(importPattern)) {
+    if (!match[1]) {
+      problems.push(
+        `${file}: 画面・ストアは ipc から値を import できない（src/shell/transfer/port.ts を通す）`,
+      );
+    }
+  }
+  return problems;
+}
+
 /** 009: 枠の中の起動用コード（`packages/frame-runtime/`）は、本体の TS（`src/`）に依存しない。 */
 export function checkFrameRuntimeSource(file, source) {
   if (!file.startsWith("packages/frame-runtime/")) return [];
@@ -263,6 +284,11 @@ function main() {
       fileURLToPath(new URL("..", import.meta.url)),
       "src/shell",
       checkExtensionsPortSource,
+    ),
+    ...walkSource(
+      fileURLToPath(new URL("..", import.meta.url)),
+      "src/shell",
+      checkTransferPortSource,
     ),
     ...walkSource(
       fileURLToPath(new URL("..", import.meta.url)),

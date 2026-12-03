@@ -1,0 +1,42 @@
+{
+  "id": "com.unitos.ext-porter-bad",
+  "version": "1.0.0",
+  "displayName": "porter 試験（不正）",
+  "publisher": "unitos",
+  "engines": {
+    "unnotator": "^0.0.1"
+  },
+  "main": "dist/index.js",
+  "activationEvents": ["onExport", "onImport"],
+  "permissions": ["project.read", "project.write", "fs.export", "fs.import"],
+  "contributes": {
+    "exporters": [
+      {
+        "id": "dotdot",
+        "title": "出力先の外へ書く（..）",
+        "fileExtensions": [".txt"],
+        "output": "folder"
+      },
+      {
+        "id": "absolute",
+        "title": "絶対パスへ書く",
+        "fileExtensions": [".txt"],
+        "output": "folder"
+      },
+      {
+        "id": "huge",
+        "title": "大きすぎる書き込み",
+        "fileExtensions": [".txt"],
+        "output": "file"
+      }
+    ],
+    "importers": [
+      {
+        "id": "throws",
+        "title": "取り込みの途中で例外",
+        "fileExtensions": [".txt"],
+        "output": "file"
+      }
+    ]
+  }
+}

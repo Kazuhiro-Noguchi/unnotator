@@ -1,0 +1,46 @@
+{
+  "id": "com.unitos.ext-porter-nosupport",
+  "version": "1.0.0",
+  "displayName": "porter 試験（描けない設定）",
+  "publisher": "unitos",
+  "engines": {
+    "unnotator": "^0.0.1"
+  },
+  "main": "dist/index.js",
+  "activationEvents": ["onExport"],
+  "permissions": ["project.read", "fs.export"],
+  "contributes": {
+    "exporters": [
+      {
+        "id": "unsupported",
+        "title": "描けない設定の形式",
+        "fileExtensions": [".json"],
+        "output": "file",
+        "optionsSchema": {
+          "$defs": {
+            "mode": {
+              "type": "string",
+              "enum": ["a", "b"]
+            }
+          },
+          "type": "object",
+          "properties": {
+            "mode": {
+              "$ref": "#/$defs/mode"
+            },
+            "target": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            }
+          }
+        }
+      }
+    ]
+  }
+}

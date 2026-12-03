@@ -6,6 +6,7 @@ import {
   checkMetadata,
   checkPreviewSource,
   checkProjectDataSource,
+  checkTransferPortSource,
 } from "./check-deps.mjs";
 
 // 作り物の `cargo metadata` の出力を組み立てる。
@@ -251,6 +252,49 @@ describe("checkExtensionsPortSource（011: 拡張機能の画面は ipc を直�
       checkExtensionsPortSource("src/shell/trust/X.test.tsx", value),
     ).toEqual([]);
     expect(checkExtensionsPortSource("src/shell/explorer/X.ts", value)).toEqual(
+      [],
+    );
+  });
+});
+
+describe("checkTransferPortSource（012: Backstage と取り込み・書き出しは ipc を直接 import せず、transfer/port.ts を通す）", () => {
+  const value = `import { commands } from "../../ipc";\ncommands.exportStart();`;
+
+  it("backstage・transfer が ipc から値を import したら、検出する", () => {
+    for (const dir of ["backstage", "transfer"]) {
+      expect(
+        checkTransferPortSource(`src/shell/${dir}/X.tsx`, value).length,
+      ).toBeGreaterThan(0);
+    }
+    expect(
+      checkTransferPortSource("src/shell/transfer/runner.ts", value).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("transfer/port.ts だけは、ipc を使える", () => {
+    expect(
+      checkTransferPortSource("src/shell/transfer/port.ts", value),
+    ).toEqual([]);
+    // backstage の port.ts は例外にならない
+    expect(
+      checkTransferPortSource("src/shell/backstage/port.ts", value).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("型の import は、許す", () => {
+    expect(
+      checkTransferPortSource(
+        "src/shell/backstage/X.tsx",
+        `import type { Foo } from "../../ipc";`,
+      ),
+    ).toEqual([]);
+  });
+
+  it("テストファイルと、対象外のフォルダーは検査しない", () => {
+    expect(
+      checkTransferPortSource("src/shell/transfer/X.test.tsx", value),
+    ).toEqual([]);
+    expect(checkTransferPortSource("src/shell/explorer/X.ts", value)).toEqual(
       [],
     );
   });

@@ -54,6 +54,27 @@ export function checkMetadata(metadata) {
         stack.push(dep.name);
     }
   }
+  problems.push(...checkWorkerDeps(byName.get("unnotator-worker")));
+  return problems;
+}
+
+/** `async` の実行基盤は、ワーカー管理の直接の依存にしない（同期のスレッドで書く。010 の research R2）。 */
+const ASYNC_RUNTIMES = new Set(["tokio", "async-std", "smol"]);
+/** OS 固有の仕組みを呼ぶ依存。ほかの OS に入らないよう、ターゲット別に書く（010 の research R5）。 */
+const TARGET_ONLY = new Set(["libc", "windows-sys"]);
+
+function checkWorkerDeps(worker) {
+  const problems = [];
+  for (const dep of worker?.dependencies ?? []) {
+    if (ASYNC_RUNTIMES.has(dep.name))
+      problems.push(
+        `unnotator-worker が非同期の実行基盤に直接依存している: ${dep.name}`,
+      );
+    if (TARGET_ONLY.has(dep.name) && !dep.target)
+      problems.push(
+        `unnotator-worker の ${dep.name} は、ターゲット別（[target.'cfg(...)'.dependencies]）でなければならない`,
+      );
+  }
   return problems;
 }
 
@@ -131,6 +152,27 @@ export function checkProjectDataSource(file, source) {
     if (!match[1]) {
       problems.push(
         `${file}: 画面は ipc から値を import できない（src/shell/project-data/ を通す）`,
+      );
+    }
+  }
+  return problems;
+}
+
+/**
+ * 011: 拡張機能の画面・ストア（`src/shell/{extensions,trust,panel}/`）は、`ipc` から値を直接 import しない。
+ * `src/shell/extensions/port.ts` だけが例外。型の import は許す。
+ */
+export function checkExtensionsPortSource(file, source) {
+  if (/\.test\.(ts|tsx)$/.test(file)) return [];
+  if (!/^src\/shell\/(extensions|trust|panel)\//.test(file)) return [];
+  if (file === "src/shell/extensions/port.ts") return [];
+  const problems = [];
+  const importPattern =
+    /import\s+(type\s+)?[^;]*?from\s+["']((?:\.\.?\/)+ipc(?:\/[^"']*)?)["']/gs;
+  for (const match of source.matchAll(importPattern)) {
+    if (!match[1]) {
+      problems.push(
+        `${file}: 画面・ストアは ipc から値を import できない（src/shell/extensions/port.ts を通す）`,
       );
     }
   }
@@ -216,6 +258,11 @@ function main() {
       fileURLToPath(new URL("..", import.meta.url)),
       "src/shell",
       checkProjectDataSource,
+    ),
+    ...walkSource(
+      fileURLToPath(new URL("..", import.meta.url)),
+      "src/shell",
+      checkExtensionsPortSource,
     ),
     ...walkSource(
       fileURLToPath(new URL("..", import.meta.url)),

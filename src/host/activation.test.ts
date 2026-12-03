@@ -322,3 +322,181 @@ describe("Registrations", () => {
     expect(regs.keys("a.b")).toEqual([]);
   });
 });
+
+describe("制限モードの門", () => {
+  const restrictedSetup = () => {
+    const r = setup([
+      ext("a.start", { activationEvents: ["onStartup"] }),
+      ext("a.media", { activationEvents: ["onMediaType:image/png"] }),
+      ext("a.editor", { activationEvents: ["onEditor:x"] }),
+      ext("a.ann", { activationEvents: ["onAnnotationType:x"] }),
+      ext("a.view", { activationEvents: ["onView:x"] }),
+      ext("a.cmd", { activationEvents: ["onCommand:a.cmd/run"] }),
+      ext("a.exp", { activationEvents: ["onExport"] }),
+      ext("a.imp", { activationEvents: ["onImport"] }),
+      ext("a.dep"),
+      ext("a.top", { dependencies: { "a.dep": "*" } }),
+    ]);
+    r.manager.setRestricted(true);
+    return r;
+  };
+
+  it("既定は制限なし", async () => {
+    const { manager, started } = setup([
+      ext("a.start", { activationEvents: ["onStartup"] }),
+    ]);
+    expect(manager.restricted).toBe(false);
+    await manager.trigger("onStartup");
+    expect(started).toEqual(["a.start"]);
+  });
+
+  it.each([
+    ["onStartup", "a.start"],
+    ["onMediaType:image/png", "a.media"],
+    ["onEditor:x", "a.editor"],
+    ["onAnnotationType:x", "a.ann"],
+    ["onView:x", "a.view"],
+  ])("制限中は %s の trigger が起動せず、件数に数える", async (event, id) => {
+    const { manager, started } = restrictedSetup();
+    await manager.trigger(event);
+    expect(started).toEqual([]);
+    expect(manager.state(id).status).toBe("inactive");
+    expect(manager.blockedCounts().get(id)).toBe(1);
+    await manager.trigger(event);
+    expect(manager.blockedCounts().get(id)).toBe(2);
+  });
+
+  it.each([
+    ["onCommand:a.cmd/run", "a.cmd"],
+    ["onExport", "a.exp"],
+    ["onImport", "a.imp"],
+  ])(
+    "制限中でも %s の trigger は通る（explicit を引き継ぐ）",
+    async (event, id) => {
+      const { manager, started } = restrictedSetup();
+      await manager.trigger(event);
+      expect(started).toEqual([id]);
+      expect(manager.state(id).status).toBe("active");
+      expect(manager.blockedCounts().size).toBe(0);
+    },
+  );
+
+  it("onExportX のような前方一致は通さない（完全一致）", async () => {
+    const { manager, started } = setup([
+      ext("a.x", { activationEvents: ["onExportX"] }),
+    ]);
+    manager.setRestricted(true);
+    await manager.trigger("onExportX");
+    expect(started).toEqual([]);
+    expect(manager.blockedCounts().get("a.x")).toBe(1);
+  });
+
+  it("explicit なしの activate は止まり、explicit なら通る", async () => {
+    const { manager, started } = restrictedSetup();
+    await manager.activate("a.media");
+    expect(started).toEqual([]);
+    expect(manager.state("a.media").status).toBe("inactive");
+    expect(manager.blockedCounts().get("a.media")).toBe(1);
+    await manager.activate("a.media", { explicit: true });
+    expect(started).toEqual(["a.media"]);
+  });
+
+  it("明示で起動した拡張機能の依存先は通る", async () => {
+    const { manager, started } = restrictedSetup();
+    await manager.activate("a.top", { explicit: true });
+    expect(started).toEqual(["a.dep", "a.top"]);
+    expect(manager.blockedCounts().size).toBe(0);
+  });
+
+  it("制限を解くと止めていた起動は自動では走らず、trigger で走る", async () => {
+    const { manager, started } = restrictedSetup();
+    await manager.trigger("onStartup");
+    manager.setRestricted(false);
+    expect(started).toEqual([]);
+    expect(manager.blockedCounts().size).toBe(0);
+    await manager.trigger("onStartup");
+    expect(started).toEqual(["a.start"]);
+  });
+
+  it("件数の変化を購読できる", async () => {
+    const { manager } = restrictedSetup();
+    const listener = vi.fn();
+    const sub = manager.onDidChangeBlocked(listener);
+    await manager.trigger("onStartup");
+    expect(listener).toHaveBeenCalledTimes(1);
+    manager.setRestricted(false);
+    expect(listener).toHaveBeenCalledTimes(2);
+    sub.dispose();
+    manager.setRestricted(true);
+    await manager.trigger("onStartup");
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it("すでに有効なものは、止めた件数に数えない", async () => {
+    const { manager } = setup([
+      ext("a.start", { activationEvents: ["onStartup"] }),
+    ]);
+    await manager.trigger("onStartup");
+    manager.setRestricted(true);
+    await manager.trigger("onStartup");
+    expect(manager.blockedCounts().size).toBe(0);
+  });
+
+  it("制限に入るとき deactivateAll を呼び出し側が呼べる", async () => {
+    const { manager, stopped } = setup([
+      ext("a.start", { activationEvents: ["onStartup"] }),
+    ]);
+    await manager.trigger("onStartup");
+    manager.setRestricted(true);
+    await manager.deactivateAll();
+    expect(stopped).toEqual(["a.start"]);
+    expect(manager.state("a.start").status).toBe("inactive");
+  });
+});
+
+describe("起動を画面へ譲りながら始める（UI を固めない）", () => {
+  it("1 つ始めるごとに yieldToUi を呼び、起動の完了は待たずに次を始める", async () => {
+    const order: string[] = [];
+    const release: Array<() => void> = [];
+    const { manager } = setup(
+      [
+        ext("a.one", { activationEvents: ["onStartup"] }),
+        ext("a.two", { activationEvents: ["onStartup"] }),
+      ],
+      {
+        start: vi.fn(
+          (id: string) =>
+            new Promise<void>((resolve) => {
+              order.push(`start:${id}`);
+              release.push(resolve);
+            }),
+        ),
+        yieldToUi: vi.fn(async () => {
+          order.push("yield");
+        }),
+      },
+    );
+    const done = manager.trigger("onStartup");
+    await new Promise((r) => setTimeout(r, 0));
+    // 1 つ目の完了を待たずに、画面へ譲り、2 つ目を始めている
+    expect(order).toEqual(["start:a.one", "yield", "start:a.two", "yield"]);
+    for (const resolve of release) resolve();
+    await done;
+    expect(manager.state("a.two").status).toBe("active");
+  });
+
+  it("pendingCount は、これから起動する数（制限中・起動済み・無効は数えない）", async () => {
+    const { manager } = setup([
+      ext("a.one", { activationEvents: ["onStartup"] }),
+      ext("a.two", { activationEvents: ["onStartup"] }),
+      ext("a.off", { activationEvents: ["onStartup"], enabled: false }),
+      ext("a.lazy", { activationEvents: ["onCommand:x"] }),
+    ]);
+    expect(manager.pendingCount("onStartup")).toBe(2);
+    await manager.activate("a.one");
+    expect(manager.pendingCount("onStartup")).toBe(1);
+    manager.setRestricted(true);
+    expect(manager.pendingCount("onStartup")).toBe(0);
+    expect(manager.pendingCount("onCommand:x")).toBe(1);
+  });
+});

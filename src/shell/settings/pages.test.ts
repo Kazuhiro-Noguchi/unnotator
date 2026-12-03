@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { registerAdvancedPage } from "./advanced-register";
 import { createSettingsPages } from "./pages";
 
 const render = () => null as never;
@@ -125,5 +126,20 @@ describe("設定画面のページ登録（カテゴリのツリー）", () => {
     expect(pages.find("a")?.id).toBe("a");
     expect(pages.find("zzz")).toBeUndefined();
     expect(listener).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("詳細設定ページの登録", () => {
+  it("「詳細設定」ページが、一般カテゴリの下に足される", () => {
+    const pages = createSettingsPages();
+    pages.addCategory({ id: "general", title: { ja: "一般" }, source: "core" });
+    registerAdvancedPage({
+      pages,
+      render: () => null as never,
+    });
+    const page = pages.find("advanced");
+    expect(page?.category).toBe("general");
+    expect(page?.title).toEqual({ key: "settings.advanced.title" });
+    expect(pages.tree()[0]?.pages.map((p) => p.id)).toEqual(["advanced"]);
   });
 });

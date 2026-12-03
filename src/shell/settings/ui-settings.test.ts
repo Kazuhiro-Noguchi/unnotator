@@ -145,3 +145,35 @@ describe("ui-settings: 保存", () => {
     expect(problems.map((p) => p.code)).toEqual(["settings.invalid"]);
   });
 });
+
+describe("ui.logLevel", () => {
+  const settings = (layer: Record<string, unknown>) => {
+    const problems: { code: string }[] = [];
+    return {
+      problems,
+      load: () =>
+        loadUiSettings(
+          { readUserLayer: async () => layer, write: async () => {} },
+          (p) => problems.push(p),
+        ),
+    };
+  };
+
+  it("無ければ info", async () => {
+    expect((await settings({}).load()).logLevel).toBe("info");
+  });
+
+  it("4 つのレベルを受け付ける", async () => {
+    for (const level of ["debug", "info", "warn", "error"]) {
+      expect((await settings({ "ui.logLevel": level }).load()).logLevel).toBe(
+        level,
+      );
+    }
+  });
+
+  it("正しくない値は info に戻し、settings.invalid を報告する", async () => {
+    const s = settings({ "ui.logLevel": "trace" });
+    expect((await s.load()).logLevel).toBe("info");
+    expect(s.problems.map((p) => p.code)).toEqual(["settings.invalid"]);
+  });
+});

@@ -37,7 +37,7 @@ function main() {
   console.log(`置き場: ${target}`);
   for (const name of EXTENSIONS) {
     const from = join(root, "scripts", "spikes", "s02", `ext-${name}`);
-    const to = join(target, `dev.spike.${name}`, "0.0.1");
+    const to = join(target, `com.unnotator.spike.${name}`, "0.0.1");
     if (!existsSync(from)) throw new Error(`見つからない: ${from}`);
     console.log(`  ${from} -> ${to}`);
     if (dryRun) continue;

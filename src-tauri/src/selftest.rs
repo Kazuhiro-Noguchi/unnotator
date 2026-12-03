@@ -82,7 +82,7 @@ fn prepare<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<(String, PathBuf), S
     // 登録簿（拡張機能の宣言が `Content-Type` を決める）
     let manifest: Value = serde_json::from_str(MANIFEST).map_err(|e| e.to_string())?;
     let manifest = Manifest::from_value(manifest)?;
-    let raw = RawExtension::new(ext_dir, Origin::Dev, manifest);
+    let raw = RawExtension::new(ext_dir, Origin::Installed, manifest);
     let state = ExtensionsState::default();
     let registry = Registry::build(RegistryInput {
         installed: &[raw],

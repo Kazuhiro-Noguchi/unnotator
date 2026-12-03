@@ -1,12 +1,12 @@
 // 開発中のアプリ（`pnpm tauri dev`）を、確実な合図で操作する補助（macOS 専用）。
 // 使い方: node scripts/dev/ui.mjs <コマンド> [引数]
 //   mark                    ログの「画面が出た」合図の数を覚える（再起動を待つ前に呼ぶ）
-//   wait-ready [秒]         mark のあと、新しい合図（UNNOTATOR_READY）が出るまで待つ。既定 120 秒
+//   wait-ready [秒]         mark のあと、新しい合図（debug のログ「Frontend ready」）が出るまで待つ。既定 120 秒
 //   window                  メインウィンドウの `ID X Y W H`
 //   shot <out.png>          メインウィンドウのスクリーンショット
 //   click <x> <y>           ウィンドウ内の座標（点。左上が 0,0）をクリック
 //   open-project <path>     「既存プロジェクトを開く」ダイアログでフォルダを選ぶ（プロジェクトが未オープンのとき）
-// ログは UNNO_DEV_LOG（既定は一時フォルダの unnotator-dev.log）。`pnpm tauri dev > $UNNO_DEV_LOG 2>&1 &` で起動する。
+// ログは UNNO_DEV_LOG（既定は一時フォルダの unnotator-dev.log）。`UNNOTATOR_LOG=debug pnpm tauri dev > $UNNO_DEV_LOG 2>&1 &` で起動する（合図は debug のログなので、UNNOTATOR_LOG=debug が要る。ログは標準エラー出力に出る）。
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,7 +20,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const countReady = () => {
   try {
-    return (readFileSync(LOG, "utf8").match(/UNNOTATOR_READY/g) ?? []).length;
+    return (readFileSync(LOG, "utf8").match(/Frontend ready/g) ?? []).length;
   } catch {
     return 0;
   }

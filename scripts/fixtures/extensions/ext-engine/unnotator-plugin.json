@@ -1,0 +1,8 @@
+{
+  "id": "com.unitos.ext-engine",
+  "version": "1.0.0",
+  "displayName": "Engine mismatch",
+  "publisher": "unitos",
+  "engines": { "unnotator": "^9.0.0" },
+  "main": "dist/index.js"
+}

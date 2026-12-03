@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { coreRibbon } from "../ribbon/core-ribbon";
 import { makeProblemSink } from "../testing/fakes";
 import { createContext } from "../when/context";
 import { declareCoreCommands } from "./core-commands";
@@ -22,12 +23,17 @@ function setup() {
     undo: vi.fn(async () => {}),
     redo: vi.fn(async () => {}),
   };
-  const layout = { toggle: vi.fn(), showPrimarySidebarView: vi.fn() };
+  const layout = {
+    toggle: vi.fn(),
+    showPrimarySidebarView: vi.fn(),
+    showBottomView: vi.fn(),
+  };
   const appearance = { setTheme: vi.fn(), setLanguage: vi.fn() };
   const ui = {
     openPalette: vi.fn(),
     openSettings: vi.fn(),
     openAbout: vi.fn(),
+    openSettingsPage: vi.fn(),
   };
   const handle = provideCoreHandlers({
     commands,
@@ -90,6 +96,25 @@ describe("コアの処理の結びつけ", () => {
     expect(ui.openPalette).toHaveBeenCalledTimes(1);
     expect(ui.openSettings).toHaveBeenCalledTimes(1);
     expect(ui.openAbout).toHaveBeenCalledTimes(1);
+  });
+
+  it("core.extensions.pythonJobs は、ボトムパネルを開いて「ジョブ」を選ぶ", async () => {
+    const { commands, layout } = setup();
+    const result = await commands.execute("core.extensions.pythonJobs");
+    expect(result.ok).toBe(true);
+    expect(layout.showBottomView).toHaveBeenCalledWith("jobs");
+  });
+
+  it("このコマンドは、プロジェクトを開いていなくても実行できる", () => {
+    const { commands } = setup();
+    expect(commands.availability("core.extensions.pythonJobs")().enabled).toBe(
+      true,
+    );
+  });
+
+  it("このコマンドは、リボンに出ない（パレットだけ）", () => {
+    const text = JSON.stringify(coreRibbon());
+    expect(text).not.toContain("core.extensions.pythonJobs");
   });
 
   it("テーマと言語の選択は、引数を検証して適用する", async () => {

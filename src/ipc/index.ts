@@ -22,8 +22,6 @@ export {
   type Command,
   type CoreKey,
   commands,
-  type DevExtensionChanged,
-  type DevModeDto,
   type Direction,
   type EffectiveSetting,
   type Entity,

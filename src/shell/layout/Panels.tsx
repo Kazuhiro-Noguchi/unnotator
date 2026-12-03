@@ -1,4 +1,5 @@
-import { For, Show } from "solid-js";
+import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { Icon } from "../Icon";
 import { layout, views } from "../services";
 import { fromStore, useLanguage, useT } from "../solid";
 import { resolveTitle } from "../title";
@@ -58,8 +59,32 @@ function TabbedPanel(props: {
   onSelect: (id: string) => void;
   style: Record<string, string>;
 }) {
+  const t = useT();
   const language = useLanguage();
   const list = fromStore(() => views.list(props.location), views.subscribe);
+  let tabList: HTMLDivElement | undefined;
+  const [overflow, setOverflow] = createSignal(false);
+  const [menuOpen, setMenuOpen] = createSignal(false);
+  // タブが列に収まらないとき（右端の操作が幅を取る場合を含む）だけ、一覧のメニューを出す。
+  const measure = () => {
+    if (!tabList) return;
+    setOverflow(tabList.scrollWidth > tabList.clientWidth + 1);
+  };
+  onMount(() => {
+    measure();
+    if (typeof ResizeObserver === "undefined" || !tabList) return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(tabList);
+    onCleanup(() => observer.disconnect());
+  });
+  const onDocumentClick = (e: MouseEvent) => {
+    if (!(e.target as Element | null)?.closest(".tab-overflow"))
+      setMenuOpen(false);
+  };
+  onMount(() => {
+    document.addEventListener("click", onDocumentClick);
+    onCleanup(() => document.removeEventListener("click", onDocumentClick));
+  });
   const current = fromStore(
     () => views.get(props.selected()),
     subscribeLayoutAndViews,
@@ -71,19 +96,59 @@ function TabbedPanel(props: {
       aria-label={props.label}
       style={props.style}
     >
-      <div class="tab-strip" role="tablist">
-        <For each={list()}>
-          {(view) => (
+      <div class="tab-strip">
+        <div class="tab-list" role="tablist" ref={tabList}>
+          <For each={list()}>
+            {(view) => (
+              <button
+                type="button"
+                role="tab"
+                data-tab={view.id}
+                aria-selected={props.selected() === view.id}
+                onClick={() => props.onSelect(view.id)}
+              >
+                {resolveTitle(view.title, language())}
+              </button>
+            )}
+          </For>
+        </div>
+        <Show when={overflow()}>
+          <div class="tab-overflow">
             <button
               type="button"
-              role="tab"
-              aria-selected={props.selected() === view.id}
-              onClick={() => props.onSelect(view.id)}
+              class="button icon-button"
+              aria-label={t("panel.tabs.more")}
+              title={t("panel.tabs.more")}
+              aria-haspopup="menu"
+              aria-expanded={menuOpen()}
+              onClick={() => setMenuOpen(!menuOpen())}
             >
-              {resolveTitle(view.title, language())}
+              <Icon name="$(chevron-down)" size={16} />
             </button>
-          )}
-        </For>
+            <Show when={menuOpen()}>
+              <div class="tab-overflow-menu" role="menu">
+                <For each={list()}>
+                  {(view) => (
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={props.selected() === view.id}
+                      onClick={() => {
+                        props.onSelect(view.id);
+                        setMenuOpen(false);
+                      }}
+                    >
+                      {resolveTitle(view.title, language())}
+                    </button>
+                  )}
+                </For>
+              </div>
+            </Show>
+          </div>
+        </Show>
+        <Show when={current()?.headerActions}>
+          {(actions) => <span class="tab-actions">{actions()()}</span>}
+        </Show>
       </div>
       <div class="panel-body" role="tabpanel">
         {current()?.render()}

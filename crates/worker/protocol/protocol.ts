@@ -151,7 +151,7 @@ export interface SettingsChangedParams {
 /**
  * 拡張機能定義のメソッド（要求）。
  * UI モジュールの host.python.request(method, params) がそのまま中継される。
- * params 内の AssetPlaceholder は AssetRef に置き換えられる（assets.read 権限が必要）。
+ * params 内の AssetPlaceholder は AssetRef に置き換えられる（project.read 権限が必要）。
  * 結果の中の BlobRef は、コアが unno://blob/{id} として UI モジュールから読めるようにする。
  */
 
@@ -174,14 +174,14 @@ export interface LogParams {
   message: string;
 }
 
-/** method: 'host/getAsset'（要求、assets.read が必要） */
+/** method: 'host/getAsset'（要求、project.read が必要） */
 export interface GetAssetParams {
   id: string;
   itemKey?: string;
 }
 export type GetAssetResult = AssetRef;
 
-/** method: 'host/queryAnnotations'（要求、annotations.read が必要。参照のみ） */
+/** method: 'host/queryAnnotations'（要求、project.read が必要。参照のみ） */
 export interface QueryAnnotationsParams {
   assetId?: string;
   itemKey?: string;
@@ -208,7 +208,7 @@ export interface QueryAnnotationsResult {
   total: number;
 }
 
-/** method: 'host/listLabels'（要求、labels.read が必要） */
+/** method: 'host/listLabels'（要求、project.read が必要） */
 export interface ListLabelsResult {
   labels: { id: string; name: string; color: string; appliesTo: Record<string, unknown> }[];
 }

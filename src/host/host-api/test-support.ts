@@ -34,6 +34,9 @@ export function fakeIpc(overrides: Partial<HostIpc> = {}): HostIpc {
     "storageSet",
     "projectFileRead",
     "projectFileWrite",
+    "pythonRequest",
+    "pythonCancel",
+    "pythonReadBlob",
     "log",
   ] as const;
   const base = Object.fromEntries(

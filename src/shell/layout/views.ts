@@ -15,7 +15,7 @@ export interface ViewDef {
   location: ViewLocation;
   when?: string;
   render: () => JSX.Element;
-  /** サイドバーの見出しの右端に出す操作（アイコンのボタン）。 */
+  /** 見出し（サイドバー）・タブの列（パネル）の右端に出す操作。 */
   headerActions?: () => JSX.Element;
   source: string;
 }

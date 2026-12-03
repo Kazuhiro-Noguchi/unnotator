@@ -78,14 +78,8 @@
 	var methodNames = Object.keys({
 		version: 1,
 		permissions: [
-			"assets.read",
-			"assets.metadata",
-			"annotations.read",
-			"annotations.write",
-			"labels.read",
-			"labels.write",
-			"project.status",
-			"project.files",
+			"project.read",
+			"project.write",
 			"fs.export",
 			"fs.import",
 			"python.spawn",
@@ -121,65 +115,70 @@
 			"i18n.locale": null,
 			"i18n.t": null,
 			"log": null,
-			"assets.get": "assets.read",
-			"assets.url": "assets.read",
-			"assets.read": "assets.read",
-			"assets.readText": "assets.read",
-			"assets.getItem": "assets.read",
-			"assets.current": "assets.read",
-			"assets.onDidChangeCurrent": "assets.read",
-			"assets.setMetadata": "assets.metadata",
-			"assets.setStatus": "project.status",
-			"annotations.query": "annotations.read",
-			"annotations.onDidChange": "annotations.read",
-			"relations.query": "annotations.read",
-			"groups.query": "annotations.read",
-			"annotations.create": "annotations.write",
-			"annotations.update": "annotations.write",
-			"annotations.remove": "annotations.write",
-			"annotations.transaction": "annotations.write",
-			"annotations.suggest": "annotations.write",
-			"relations.create": "annotations.write",
-			"relations.update": "annotations.write",
-			"relations.remove": "annotations.write",
-			"groups.create": "annotations.write",
-			"groups.setMembers": "annotations.write",
-			"groups.update": "annotations.write",
-			"groups.remove": "annotations.write",
-			"labels.list": "labels.read",
-			"labels.attributeSchema": "labels.read",
-			"labels.active": "labels.read",
-			"labels.onDidChangeActive": "labels.read",
-			"labels.onDidChange": "labels.read",
+			"assets.get": "project.read",
+			"assets.url": "project.read",
+			"assets.read": "project.read",
+			"assets.readText": "project.read",
+			"assets.getItem": "project.read",
+			"assets.current": "project.read",
+			"assets.onDidChangeCurrent": "project.read",
+			"assets.setMetadata": "project.write",
+			"assets.setStatus": "project.write",
+			"annotations.query": "project.read",
+			"annotations.onDidChange": "project.read",
+			"relations.query": "project.read",
+			"groups.query": "project.read",
+			"annotations.create": "project.write",
+			"annotations.update": "project.write",
+			"annotations.remove": "project.write",
+			"annotations.transaction": "project.write",
+			"annotations.suggest": "project.write",
+			"relations.create": "project.write",
+			"relations.update": "project.write",
+			"relations.remove": "project.write",
+			"groups.create": "project.write",
+			"groups.setMembers": "project.write",
+			"groups.update": "project.write",
+			"groups.remove": "project.write",
+			"labels.list": "project.read",
+			"labels.attributeSchema": "project.read",
+			"labels.active": "project.read",
+			"labels.onDidChangeActive": "project.read",
+			"labels.onDidChange": "project.read",
 			"python.request": "python.spawn",
 			"python.readBlob": "python.spawn",
-			"projectFiles.read": "project.files",
-			"projectFiles.write": "project.files",
+			"projectFiles.read": "project.read",
+			"projectFiles.write": "project.write",
 			"export.writeFile": "fs.export",
 			"import.readFile": "fs.import"
 		},
+		workerMethods: {
+			"host/getAsset": "project.read",
+			"host/queryAnnotations": "project.read",
+			"host/listLabels": "project.read"
+		},
 		commands: {
-			"create_annotation": "annotations.write",
-			"update_annotation": "annotations.write",
-			"delete_annotation": "annotations.write",
-			"create_relation": "annotations.write",
-			"update_relation": "annotations.write",
-			"delete_relation": "annotations.write",
-			"create_group": "annotations.write",
-			"update_group": "annotations.write",
-			"delete_group": "annotations.write",
-			"add_group_members": "annotations.write",
-			"remove_group_members": "annotations.write",
-			"move_group_member": "annotations.write",
-			"create_label": "labels.write",
-			"update_label": "labels.write",
-			"delete_label": "labels.write",
-			"set_attribute_schema": "labels.write",
-			"delete_attribute_schema": "labels.write",
-			"set_asset_status": "project.status",
-			"set_item_status": "project.status",
-			"set_asset_metadata": "assets.metadata",
-			"set_item_metadata": "assets.metadata",
+			"create_annotation": "project.write",
+			"update_annotation": "project.write",
+			"delete_annotation": "project.write",
+			"create_relation": "project.write",
+			"update_relation": "project.write",
+			"delete_relation": "project.write",
+			"create_group": "project.write",
+			"update_group": "project.write",
+			"delete_group": "project.write",
+			"add_group_members": "project.write",
+			"remove_group_members": "project.write",
+			"move_group_member": "project.write",
+			"create_label": "project.write",
+			"update_label": "project.write",
+			"delete_label": "project.write",
+			"set_attribute_schema": "project.write",
+			"delete_attribute_schema": "project.write",
+			"set_asset_status": "project.write",
+			"set_item_status": "project.write",
+			"set_asset_metadata": "project.write",
+			"set_item_metadata": "project.write",
 			"set_plugin_data": false,
 			"set_asset_note": false,
 			"set_asset_attributes": false,
@@ -189,6 +188,41 @@
 			"delete_asset": false
 		}
 	}.methods);
+	/** 枠の中で一意になる鍵（ホストが拡張機能 ID を前に付ける）。 */
+	function newRequestKey() {
+		return (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID().replace(/-/g, "") : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`).slice(0, 32).padEnd(8, "0");
+	}
+	function pythonRequest(deps, method, params, rawOptions) {
+		const { signal, onProgress } = typeof rawOptions === "object" && rawOptions !== null ? rawOptions : {};
+		if (signal?.aborted) return Promise.reject(Object.assign(/* @__PURE__ */ new Error("the request was aborted"), { code: "Cancelled" }));
+		const key = newRequestKey();
+		let progress;
+		if (typeof onProgress === "function") progress = deps.mirror.on("python.progress", (value) => {
+			const v = value;
+			if (v?.key !== key) return;
+			const out = {};
+			if (typeof v.fraction === "number") out.fraction = v.fraction;
+			if (typeof v.message === "string") out.message = v.message;
+			try {
+				onProgress(out);
+			} catch {}
+		});
+		const onAbort = () => {
+			deps.request("python.request", {
+				op: "cancel",
+				key
+			}).catch(() => {});
+		};
+		signal?.addEventListener("abort", onAbort, { once: true });
+		return deps.request("python.request", [
+			method,
+			params,
+			key
+		]).finally(() => {
+			progress?.dispose();
+			signal?.removeEventListener("abort", onAbort);
+		});
+	}
 	/** 写しから返す同期のメソッド。 */
 	function syncMethods(d) {
 		const { mirror } = d;
@@ -274,6 +308,7 @@
 				await deps.request(full, { op: "commit" });
 				return result;
 			};
+			else if (full === "python.request") target[name] = (method, params, opts) => pythonRequest(deps, method, params, opts);
 			else if (full === "i18n.locale") Object.defineProperty(target, "locale", {
 				get: () => deps.locale,
 				enumerable: true

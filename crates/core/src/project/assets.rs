@@ -246,6 +246,14 @@ impl ProjectStore {
         crate::query::ext::ext_annotations(&self.conn, filter)
     }
 
+    /// 絞り込みに合うアノテーションの件数（`limit`・`offset` は無視）。
+    pub fn ext_annotations_total(
+        &self,
+        filter: &crate::query::ext::ExtAnnotationFilter,
+    ) -> Result<u64, StoreError> {
+        crate::query::ext::ext_annotations_total(&self.conn, filter)
+    }
+
     pub fn ext_relations(
         &self,
         filter: &crate::query::ext::ExtRelationFilter,

@@ -25,7 +25,7 @@ function mount() {
 const request = {
   extId: "com.example.a",
   name: "Example A",
-  permissions: [{ permission: "annotations.write", warning: false }],
+  permissions: [{ permission: "project.write", warning: false }],
 };
 
 function button(label: RegExp): HTMLButtonElement {
@@ -48,7 +48,7 @@ describe("権限の確認ダイアログ", () => {
     await tick();
     const dialog = document.querySelector('[role="dialog"]');
     expect(dialog?.textContent).toContain("Example A");
-    expect(dialog?.textContent).toMatch(/アノテーションの作成|annotations/);
+    expect(dialog?.textContent).toMatch(/プロジェクトのデータの編集|project/);
   });
 
   it("許可すると true、拒否すると false で解決し、閉じる", async () => {

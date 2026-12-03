@@ -3,8 +3,8 @@
 //! 拡張機能ごと・同意済みの権限ごとに作る。`connect-src` などは、権限によらず常に閉じる
 //! （枠から本体の IPC や外部へ出られないことの土台。緩める引数は持たない）。
 
-/// 組み立てに使う権限の名前（`assets.read` が同意済みなら、アセット・プレビューの読み込みを許す）。
-const ASSETS_READ: &str = "assets.read";
+/// 組み立てに使う権限の名前（`project.read` が同意済みなら、アセット・プレビューの読み込みを許す）。
+const ASSETS_READ: &str = "project.read";
 
 /// ID の形（`url.rs` の `ext` の ID と同じ）。CSP の記述に入れてよい文字だけ。
 fn is_safe_id(id: &str) -> bool {
@@ -73,7 +73,7 @@ mod tests {
 
     #[test]
     fn with_assets_read_the_unno_scheme_is_allowed_for_images_media_and_fonts() {
-        let csp = ext_csp("com.example.text", &grants(&["assets.read"]));
+        let csp = ext_csp("com.example.text", &grants(&["project.read"]));
         for name in ["img-src", "media-src", "font-src"] {
             let d = directive(&csp, name).expect("ある");
             assert!(d.split_whitespace().any(|s| s == "unno:"), "{name}: {d}");
@@ -86,14 +86,14 @@ mod tests {
 
     #[test]
     fn other_permissions_do_not_open_assets() {
-        let csp = ext_csp("com.example.text", &grants(&["labels.write", "network"]));
+        let csp = ext_csp("com.example.text", &grants(&["project.write", "network"]));
         let d = directive(&csp, "img-src").expect("ある");
         assert!(!d.split_whitespace().any(|s| s == "unno:"), "{d}");
     }
 
     #[test]
     fn script_src_is_only_the_extensions_own_path() {
-        for granted in [grants(&[]), grants(&["assets.read", "network"])] {
+        for granted in [grants(&[]), grants(&["project.read", "network"])] {
             let csp = ext_csp("com.example.text", &granted);
             let d = directive(&csp, "script-src").expect("ある");
             assert_eq!(
@@ -107,10 +107,10 @@ mod tests {
     #[test]
     fn the_closing_directives_are_always_present_whatever_is_granted() {
         let all = grants(&[
-            "assets.read",
+            "project.read",
             "network",
-            "labels.write",
-            "annotations.write",
+            "project.write",
+            "project.write",
         ]);
         for granted in [grants(&[]), all] {
             let csp = ext_csp("com.example.text", &granted);
@@ -129,7 +129,7 @@ mod tests {
     #[test]
     fn style_src_is_only_the_extensions_own_path_and_never_inline() {
         // `<link rel=stylesheet>` で自分の CSS だけ読める。`<style>`（unsafe-inline）と、他の拡張機能の CSS は読めない。
-        for granted in [grants(&[]), grants(&["assets.read"])] {
+        for granted in [grants(&[]), grants(&["project.read"])] {
             let csp = ext_csp("com.example.text", &granted);
             assert_eq!(
                 directive(&csp, "style-src"),
@@ -150,7 +150,7 @@ mod tests {
     #[test]
     fn a_malformed_id_gets_a_csp_that_loads_nothing() {
         for id in ["", "A.b", "a b", "a;b", "a/../b", "a'b", "a\nb"] {
-            let csp = ext_csp(id, &grants(&["assets.read"]));
+            let csp = ext_csp(id, &grants(&["project.read"]));
             assert!(csp.starts_with("default-src 'none'"), "{id:?}");
             assert!(!csp.contains("unno"), "{id:?}: {csp}");
             assert_eq!(directive(&csp, "connect-src"), Some("'none'"));

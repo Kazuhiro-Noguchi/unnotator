@@ -13,14 +13,21 @@ export const commands = {
 	 *  計測用の出力が書けなくてもアプリは止めない。
 	 */
 	reportReady: (options?: InvokeOptions) => __TAURI_INVOKE<void>("report_ready", undefined, options),
+	/**
+	 *  画面の起動エラー（モジュールの読み込みの失敗・捕まえていない例外）を、アプリのログへ出す。
+	 *  モジュールの外の通常のスクリプト（`src/public/boot-error.js`）から呼ばれる。ログは「出力」と、`UNNOTATOR_LOG` の端末に出る。
+	 */
+	reportFrontendError: (kind: string, message: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("report_frontend_error", { kind, message }, options),
 	/**  診断の結果を受け取る（診断を求められたときだけ受け付ける）。 */
 	reportSelftest: (report: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("report_selftest", { report }, options),
-	extensionInstall: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<InstallOutcomeDto>("extension_install", { path }, options),
-	extensionRemove: (id: string, version: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_remove", { id, version }, options),
+	extensionInstall: (path: string, expectedDigest: string, confirmedPublisher: boolean, options?: InvokeOptions) => __TAURI_INVOKE<InstallOutcomeDto>("extension_install", { path, expectedDigest, confirmedPublisher }, options),
+	/**  導入前の検査（読み取り専用）。 */
+	extensionInspect: (path: string, language: string | null, options?: InvokeOptions) => __TAURI_INVOKE<PackageSummaryDto_Serialize>("extension_inspect", { path, language }, options),
+	extensionRemove: (id: string, version: string | null, removePythonEnv: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_remove", { id, version, removePythonEnv }, options),
 	extensionList: (language: string | null, options?: InvokeOptions) => __TAURI_INVOKE<ExtensionEntryDto_Serialize[]>("extension_list", { language }, options),
 	extensionProblems: (options?: InvokeOptions) => __TAURI_INVOKE<ProblemDto_Serialize[]>("extension_problems", undefined, options),
 	extensionGet: (id: string, language: string | null, options?: InvokeOptions) => __TAURI_INVOKE<ExtensionDetailDto_Serialize>("extension_get", { id, language }, options),
-	extensionSetEnabled: (id: string, enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_set_enabled", { id, enabled }, options),
+	extensionSetEnabled: (id: string, enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<SetEnabledOutcomeDto>("extension_set_enabled", { id, enabled }, options),
 	extensionPin: (id: string, version: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_pin", { id, version }, options),
 	extensionPermissions: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<PermissionStateDto>("extension_permissions", { id }, options),
 	extensionConsent: (id: string, permissions: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_consent", { id, permissions }, options),
@@ -40,14 +47,46 @@ export const commands = {
 	extStorageSet: (extId: string, scope: PluginScope, scopeId: string, key: string, valueJson: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("ext_storage_set", { extId, scope, scopeId, key, valueJson }, options),
 	extProjectFileRead: (extId: string, relPath: string, options?: InvokeOptions) => __TAURI_INVOKE<number[] | null>("ext_project_file_read", { extId, relPath }, options),
 	extProjectFileWrite: (extId: string, relPath: string, data: number[], options?: InvokeOptions) => __TAURI_INVOKE<null>("ext_project_file_write", { extId, relPath, data }, options),
-	/**  `host.log`。拡張機能 ID つきで `tracing` に記録する。長さは呼び出し側（本体）が制限済みだが、ここでも切る。 */
 	extLog: (extId: string, level: string, message: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("ext_log", { extId, level, message }, options),
-	devmodeGet: (options?: InvokeOptions) => __TAURI_INVOKE<DevModeDto>("devmode_get", undefined, options),
-	devmodeSet: (enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("devmode_set", { enabled }, options),
-	devmodeAddFolder: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("devmode_add_folder", { path }, options),
-	devmodeRemoveFolder: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("devmode_remove_folder", { path }, options),
+	extHostLog: (extId: string, level: string, message: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("ext_host_log", { extId, level, message }, options),
+	extOutputTail: (extId: string, maxLines: number | null, options?: InvokeOptions) => __TAURI_INVOKE<OutputLineDto[]>("ext_output_tail", { extId, maxLines }, options),
 	mediaRulesOverride: (extension: string, mediaType: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("media_rules_override", { extension, mediaType }, options),
 	blobDir: (options?: InvokeOptions) => __TAURI_INVOKE<string>("blob_dir", undefined, options),
+	/**
+	 *  拡張機能の Python 要求。ワーカーが無ければ、環境を整えて起動する。結果が来るまで待つ。
+	 * 
+	 *  `request_key` は、TS のホストが付ける一意の文字列（キャンセルと進捗の対応に使う）。
+	 *  結果は JSON のテキスト（`$blob` は、コアが発行した ID に置き換わっている）。
+	 */
+	extPythonRequest: (extId: string, method: string, paramsJson: string, requestKey: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("ext_python_request", { extId, method, paramsJson, requestKey }, options),
+	/**
+	 *  要求のキャンセル。権限が無ければ、何もしない（拒否）。存在しない・終わった要求は、何もせず成功する。
+	 *  取り消せるのは、同じ拡張機能が出した要求だけ（別の拡張機能の鍵は届かない）。
+	 */
+	extPythonCancel: (extId: string, requestKey: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("ext_python_cancel", { extId, requestKey }, options),
+	/**
+	 *  ブロブを範囲で読む（`python.readBlob`）。持ち主の拡張機能だけが読める。最後まで読んだら、ブロブは消える。
+	 *  `python.spawn` が無ければ、何も読まない。
+	 */
+	extPythonReadBlob: (extId: string, blobId: string, offset: number | null, length: number | null, options?: InvokeOptions) => __TAURI_INVOKE<PythonBlobChunk>("ext_python_read_blob", { extId, blobId, offset, length }, options),
+	/**  すべてのワーカーの状態（拡張機能の管理・ジョブ・問題が使う）。 */
+	pythonState: (options?: InvokeOptions) => __TAURI_INVOKE<WorkerStatusDto_Serialize[]>("python_state", undefined, options),
+	/**  手動の再試行（`EnvFailed`・`Disabled` だけ。履歴は消える）。 */
+	pythonRetry: (extId: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("python_retry", { extId }, options),
+	/**  利用者の操作でワーカーを止める（次の要求で、また起動する）。 */
+	pythonStop: (extId: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("python_stop", { extId }, options),
+	/**  拡張機能ごとのワーカーのログの末尾（出力ビューが使う）。 */
+	pythonLogTail: (extId: string, maxBytes: number | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("python_log_tail", { extId, maxBytes }, options),
+	/**
+	 *  起動の方針（制限モードの入口。011 が、プロジェクトの信頼の判断で呼ぶ）。
+	 *  `deny_all` にすると、新しい起動が止まり、動いているワーカーも止まる。
+	 */
+	pythonSetPolicy: (denyAll: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("python_set_policy", { denyAll }, options),
+	/**
+	 *  利用者が自分の画面（ジョブの一覧）で、実行中の要求を取り消す。
+	 *  拡張機能の経路（`ext_python_cancel`。`authorize_spawn` を通る）とは別。存在しない・終わった要求は、何もせず成功する。
+	 */
+	pythonCancelJob: (extId: string, requestKey: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("python_cancel_job", { extId, requestKey }, options),
 	projectOpen: (folder: string, create: boolean, options?: InvokeOptions) => __TAURI_INVOKE<OpenResult_Serialize>("project_open", { folder, create }, options),
 	projectClose: (action: CloseChoice | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("project_close", { action }, options),
 	projectSave: (options?: InvokeOptions) => __TAURI_INVOKE<SaveState_Serialize>("project_save", undefined, options),
@@ -89,16 +128,24 @@ export const commands = {
 	settingsWarnings: (options?: InvokeOptions) => __TAURI_INVOKE<SettingsIssue[]>("settings_warnings", undefined, options),
 	settingsReload: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("settings_reload", undefined, options),
 	extensionsCheck: (installed: InstalledExtension[], options?: InvokeOptions) => __TAURI_INVOKE<ExtensionCheck>("extensions_check", { installed }, options),
+	trustStatus: (folder: string, options?: InvokeOptions) => __TAURI_INVOKE<TrustStatusDto>("trust_status", { folder }, options),
+	trustSet: (folder: string, trusted: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("trust_set", { folder, trusted }, options),
+	trustList: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("trust_list", undefined, options),
+	recommendationsDismissed: (folder: string, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("recommendations_dismissed", { folder }, options),
+	recommendationsDismiss: (folder: string, id: string, dismissed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("recommendations_dismiss", { folder, id, dismissed }, options),
 };
 
 /** Events */
 export const events = {
 	assetsChanged: makeEvent<AssetsChanged, AssetsChanged>("assets-changed"),
-	devExtensionChanged: makeEvent<DevExtensionChanged, DevExtensionChanged>("dev-extension-changed"),
+	extensionOutputEvent: makeEvent<ExtensionOutputEvent, ExtensionOutputEvent>("extension-output-event"),
 	extensionsChanged: makeEvent<ExtensionsChanged, ExtensionsChanged>("extensions-changed"),
 	permissionsChanged: makeEvent<PermissionsChanged, PermissionsChanged>("permissions-changed"),
 	projectChanged: makeEvent<ProjectChanged, ProjectChanged>("project-changed"),
 	projectStateChanged: makeEvent<ProjectStateChanged_Serialize, ProjectStateChanged_Deserialize>("project-state-changed"),
+	pythonJobEvent: makeEvent<PythonJobEvent, PythonJobEvent>("python-job-event"),
+	pythonProgressEvent: makeEvent<PythonProgressEvent_Serialize, PythonProgressEvent_Deserialize>("python-progress-event"),
+	pythonStateEvent: makeEvent<PythonStateEvent_Serialize, PythonStateEvent_Deserialize>("python-state-event"),
 	scanProgressEvent: makeEvent<ScanProgressEvent, ScanProgressEvent>("scan-progress-event"),
 	settingsChangedEvent: makeEvent<SettingsChangedEvent, SettingsChangedEvent>("settings-changed-event"),
 };
@@ -411,15 +458,6 @@ export type CoreKey = {
 	default_json: string,
 };
 
-export type DevExtensionChanged = {
-	id: string,
-};
-
-export type DevModeDto = {
-	enabled: boolean,
-	folders: string[],
-};
-
 export type Direction = "prev" | "next";
 
 /**  設定の実効値と、どの段のものか。 */
@@ -667,7 +705,7 @@ export type ExtensionEntryDto = ExtensionEntryDto_Serialize | ExtensionEntryDto_
 export type ExtensionEntryDto_Deserialize = {
 	id: string,
 	version: string,
-	/**  `installed` / `dev` */
+	/**  `installed` */
 	origin: string,
 	/**  `enabled` / `disabled` / `invalid` */
 	status: string,
@@ -677,12 +715,30 @@ export type ExtensionEntryDto_Deserialize = {
 	display_name?: string | null,
 	installed_versions: string[],
 	problems: ProblemDto_Deserialize[],
+	/**  発行元（解決済みの文字。マニフェストに無ければ `None`）。 */
+	publisher?: string | null,
+	/**  説明（解決済みの文字）。 */
+	description?: string | null,
+	/**
+	 *  アイコン（マニフェストの `icon`。拡張機能のフォルダの中の相対パス。無ければ `None`）。
+	 *  画面は `<img>` として読む（スクリプトは動かない）。読めなければ、画面が代わりの絵を出す。
+	 */
+	icon?: string | null,
+	/**
+	 *  詳細の説明（Markdown）。拡張機能のフォルダの `README.<言語>.md`、無ければ `README.md`（64KB まで）。
+	 *  契約（マニフェスト）は変えず、パッケージの中のファイルとして置く。画面が、安全な形に描く。
+	 */
+	readme?: string | null,
+	/**  更新履歴（Markdown）。`CHANGELOG.<言語>.md`、無ければ `CHANGELOG.md`。読み方は `readme` と同じ。 */
+	changelog?: string | null,
+	/**  宣言した権限と、その強さ（一覧の 1 回の呼び出しで足りるようにする）。 */
+	declared_permissions: PermissionInfoDto[],
 };
 
 export type ExtensionEntryDto_Serialize = {
 	id: string,
 	version: string,
-	/**  `installed` / `dev` */
+	/**  `installed` */
 	origin: string,
 	/**  `enabled` / `disabled` / `invalid` */
 	status: string,
@@ -692,10 +748,33 @@ export type ExtensionEntryDto_Serialize = {
 	display_name: string | null,
 	installed_versions: string[],
 	problems: ProblemDto_Serialize[],
+	/**  発行元（解決済みの文字。マニフェストに無ければ `None`）。 */
+	publisher: string | null,
+	/**  説明（解決済みの文字）。 */
+	description: string | null,
+	/**
+	 *  アイコン（マニフェストの `icon`。拡張機能のフォルダの中の相対パス。無ければ `None`）。
+	 *  画面は `<img>` として読む（スクリプトは動かない）。読めなければ、画面が代わりの絵を出す。
+	 */
+	icon: string | null,
+	/**
+	 *  詳細の説明（Markdown）。拡張機能のフォルダの `README.<言語>.md`、無ければ `README.md`（64KB まで）。
+	 *  契約（マニフェスト）は変えず、パッケージの中のファイルとして置く。画面が、安全な形に描く。
+	 */
+	readme: string | null,
+	/**  更新履歴（Markdown）。`CHANGELOG.<言語>.md`、無ければ `CHANGELOG.md`。読み方は `readme` と同じ。 */
+	changelog: string | null,
+	/**  宣言した権限と、その強さ（一覧の 1 回の呼び出しで足りるようにする）。 */
+	declared_permissions: PermissionInfoDto[],
+};
+
+/**  拡張機能の出力が増えた（100 ms にまとめる）。 */
+export type ExtensionOutputEvent = {
+	ext_id: string,
 };
 
 export type ExtensionsChanged = {
-	/**  `install` / `remove` / `state` / `dev` / `startup` */
+	/**  `install` / `remove` / `state` / `startup` */
 	reason: string,
 };
 
@@ -748,6 +827,14 @@ export type GroupRow_Serialize = {
 	members: string[],
 };
 
+/**  導入前の検査で見える権限の 1 件。 */
+export type InspectedPermissionDto = {
+	permission: string,
+	risk: PermissionRiskDto,
+	/**  導入済みの同じ ID の、現在の同意（なければ偽）。 */
+	granted: boolean,
+};
+
 export type InstallOutcomeDto = {
 	id: string,
 	version: string,
@@ -787,6 +874,8 @@ export type ItemStatusDto = {
 	key: string,
 	status: Status,
 };
+
+export type JobPhaseDto = "Started" | "Finished" | "Failed" | "Cancelled";
 
 /**  使用中のラベルを削除するときの扱い。 */
 export type LabelDisposition = 
@@ -1012,6 +1101,50 @@ export type Origin = "apply" | "undo" | "redo" |
 /**  走査・見張りの反映（Undo の対象外）。 */
 "sync";
 
+/**  出力の 1 行。 */
+export type OutputLineDto = {
+	at_ms: number | null,
+	level: string,
+	text: string,
+	/**  発生元: `extension`（拡張機能の `host.log`）/ `app`（アプリ本体。拡張機能についての計測は、その拡張機能の `ext_id` で、アプリ自身のログは `@app`）/ `python`（Python ワーカーのログ） */
+	source: string,
+};
+
+/**  `extension_inspect` の結果（`data-model.md` の `PackageSummary`。導入しない）。 */
+export type PackageSummaryDto = PackageSummaryDto_Serialize | PackageSummaryDto_Deserialize;
+
+/**  `extension_inspect` の結果（`data-model.md` の `PackageSummary`。導入しない）。 */
+export type PackageSummaryDto_Deserialize = {
+	id: string,
+	version: string,
+	display_name?: string | null,
+	description?: string | null,
+	publisher?: string | null,
+	publisher_known: boolean,
+	permissions: InspectedPermissionDto[],
+	installed_versions: string[],
+	already_installed: boolean,
+	/**  導入すると保留になる権限の名前（強さは `permissions` に）。 */
+	new_permissions: string[],
+	declaration_digest: string,
+};
+
+/**  `extension_inspect` の結果（`data-model.md` の `PackageSummary`。導入しない）。 */
+export type PackageSummaryDto_Serialize = {
+	id: string,
+	version: string,
+	display_name: string | null,
+	description: string | null,
+	publisher: string | null,
+	publisher_known: boolean,
+	permissions: InspectedPermissionDto[],
+	installed_versions: string[],
+	already_installed: boolean,
+	/**  導入すると保留になる権限の名前（強さは `permissions` に）。 */
+	new_permissions: string[],
+	declaration_digest: string,
+};
+
 export type Page = Page_Serialize | Page_Deserialize;
 
 export type Page_Deserialize = {
@@ -1027,10 +1160,23 @@ export type Page_Serialize = {
 export type PendingPermissionDto = {
 	permission: string,
 	warning: boolean,
+	/**  `normal` / `network` / `code` */
+	risk: string,
 };
+
+export type PermissionInfoDto = {
+	permission: string,
+	/**  `normal` / `network` / `code`（Rust の表 `strong_permissions()` が決める） */
+	risk: string,
+};
+
+/**  権限の強さ（`PermissionRisk`。見た目の区別は、この値だけで決める）。 */
+export type PermissionRiskDto = "normal" | "network" | "code";
 
 export type PermissionStateDto = {
 	declared: string[],
+	/**  `declared` と同じ順で、各権限の強さ。 */
+	declared_risks: PermissionInfoDto[],
 	pending: PendingPermissionDto[],
 };
 
@@ -1104,6 +1250,60 @@ export type ProjectStateChanged_Deserialize = SaveState_Deserialize;
 
 /**  未保存の状態。適用・Undo・Redo・保存の開始と終了のあとに通知する。 */
 export type ProjectStateChanged_Serialize = SaveState_Serialize;
+
+/**  ブロブの 1 区間。`done` は、最後まで読んだ（ブロブは消えた）こと。 */
+export type PythonBlobChunk = {
+	bytes: number[],
+	done: boolean,
+};
+
+/**  Python 関連の IPC の失敗。`code` は `protocol.ts` の `ErrorCodes` と同じ値（権限の失敗は -33004）。 */
+export type PythonError = PythonError_Serialize | PythonError_Deserialize;
+
+/**  Python 関連の IPC の失敗。`code` は `protocol.ts` の `ErrorCodes` と同じ値（権限の失敗は -33004）。 */
+export type PythonError_Deserialize = {
+	code: number | null,
+	message: string,
+	/**  構造化した詳細（JSON のテキスト）。 */
+	data_json?: string | null,
+};
+
+/**  Python 関連の IPC の失敗。`code` は `protocol.ts` の `ErrorCodes` と同じ値（権限の失敗は -33004）。 */
+export type PythonError_Serialize = {
+	code: number | null,
+	message: string,
+	/**  構造化した詳細（JSON のテキスト）。 */
+	data_json: string | null,
+};
+
+export type PythonJobEvent = {
+	ext_id: string,
+	request_key: string,
+	method: string,
+	phase: JobPhaseDto,
+};
+
+export type PythonProgressEvent = PythonProgressEvent_Serialize | PythonProgressEvent_Deserialize;
+
+export type PythonProgressEvent_Deserialize = {
+	ext_id: string,
+	request_key: string,
+	fraction?: number | null,
+	message?: string | null,
+};
+
+export type PythonProgressEvent_Serialize = {
+	ext_id: string,
+	request_key: string,
+	fraction: number | null,
+	message: string | null,
+};
+
+export type PythonStateEvent = PythonStateEvent_Serialize | PythonStateEvent_Deserialize;
+
+export type PythonStateEvent_Deserialize = WorkerStatusDto_Deserialize;
+
+export type PythonStateEvent_Serialize = WorkerStatusDto_Serialize;
 
 /**  復元の候補の情報（確認の表示に使う）。 */
 export type RecoveryCandidate = RecoveryCandidate_Serialize | RecoveryCandidate_Deserialize;
@@ -1318,6 +1518,12 @@ export type SchemaRow = {
 	schema_json: string,
 };
 
+/**  `extension_set_enabled` の結果。 */
+export type SetEnabledOutcomeDto = {
+	/**  無効にしたとき、Python 環境をすべて消せたか（有効にしたときは常に偽）。 */
+	env_removed: boolean,
+};
+
 export type SettingsChanged = {
 	layer: Layer,
 	keys: string[],
@@ -1438,6 +1644,13 @@ export type TreeWindow_Serialize = {
 	rows: TreeRow_Serialize[],
 };
 
+/**  `trust_status` の結果。 */
+export type TrustStatusDto = {
+	trusted: boolean,
+	/**  導入済み（`Origin::Installed`）の拡張機能の数。導入ゼロなら聞かない、の判定に使う。 */
+	installed_count: number,
+};
+
 export type UndoState = {
 	can_undo: boolean,
 	can_redo: boolean,
@@ -1495,6 +1708,34 @@ export type ViewSpec_Serialize = {
 };
 
 export type WorkUnitDto = "asset" | "item";
+
+export type WorkerReasonDto = {
+	code: string,
+	/**  構造化した詳細（JSON のテキスト）。文言は持たない（011 が i18n で作る）。 */
+	detail_json: string,
+};
+
+export type WorkerStateDto = "EnvMissing" | "Syncing" | "Stopped" | "Starting" | "Ready" | "Busy" | "Stopping" | "Crashed" | "EnvFailed" | "Disabled";
+
+export type WorkerStatusDto = WorkerStatusDto_Serialize | WorkerStatusDto_Deserialize;
+
+export type WorkerStatusDto_Deserialize = {
+	ext_id: string,
+	state: WorkerStateDto,
+	since_ms: number | null,
+	reason?: WorkerReasonDto | null,
+	in_flight: number,
+	restarts_in_window: number,
+};
+
+export type WorkerStatusDto_Serialize = {
+	ext_id: string,
+	state: WorkerStateDto,
+	since_ms: number | null,
+	reason: WorkerReasonDto | null,
+	in_flight: number,
+	restarts_in_window: number,
+};
 
 /* Tauri Specta runtime */
 type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;

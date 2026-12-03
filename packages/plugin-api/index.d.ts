@@ -398,7 +398,7 @@ export interface Host {
     onDidChange: Event<QualifiedId | null>;
   };
 
-  /** assets.read / assets.metadata */
+  /** project.read / project.write */
   assets: {
     get(id: Id): Promise<Asset>;
     /** <img> / <video> などに渡せる unno://asset/{id} の URL */
@@ -408,14 +408,14 @@ export interface Host {
     /** 自分の拡張機能 ID の名前空間に記録される */
     setMetadata(id: Id, metadata: JsonObject, itemKey?: string): Promise<void>;
     getItem(assetId: Id, itemKey: string): Promise<Item | null>;
-    /** project.status */
+    /** project.write */
     setStatus(target: Target, status: WorkStatus): Promise<void>;
     /** 現在エディターで開いている対象 */
     current(): Target | null;
     onDidChangeCurrent: Event<Target | null>;
   };
 
-  /** annotations.read / annotations.write */
+  /** project.read / project.write */
   annotations: {
     query(q: AnnotationQuery): Promise<Annotation[]>;
     create<S extends JsonValue>(a: NewAnnotation<S>): Promise<Annotation<S>>;
@@ -443,7 +443,7 @@ export interface Host {
     remove(ids: Id[]): Promise<void>;
   };
 
-  /** labels.read / labels.write */
+  /** project.read / project.write */
   labels: {
     list(filter?: LabelFilter): Promise<Label[]>;
     /** サイドバーのラベルや 1〜9 キーで選ばれているラベル */
@@ -480,7 +480,7 @@ export interface Host {
     readBlob(blobId: string): Promise<ArrayBuffer>;
   };
 
-  /** project.files: .unnotator/plugins/<自分の ID>/ 配下 */
+  /** project.read（読み取り）/ project.write（書き込み）: .unnotator/plugins/<自分の ID>/ 配下 */
   projectFiles: {
     read(relPath: string): Promise<ArrayBuffer | null>;
     write(relPath: string, data: string | ArrayBuffer): Promise<void>;

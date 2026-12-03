@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   checkDirectVersions,
+  checkExtensionsPortSource,
   checkFrameRuntimeSource,
   checkMetadata,
   checkPreviewSource,
@@ -19,7 +20,12 @@ function pkg(
     id: name,
     name,
     manifest_path: manifestPath,
-    dependencies: deps.map((d) => ({ name: d, req: "*" })),
+    // 文字列は名前だけ。`{ name, target }` は、ターゲット別の依存（`cfg(...)` の文字列）。
+    dependencies: deps.map((d) =>
+      typeof d === "string"
+        ? { name: d, req: "*", target: null }
+        : { req: "*", target: null, ...d },
+    ),
   };
 }
 
@@ -211,6 +217,45 @@ describe("checkProjectDataSource（008: 画面は ipc を直接 import せず、
   });
 });
 
+describe("checkExtensionsPortSource（011: 拡張機能の画面は ipc を直接 import せず、port.ts を通す）", () => {
+  const value = `import { commands } from "../../ipc";\ncommands.pythonSetPolicy();`;
+
+  it("extensions・trust・panel が ipc から値を import したら、検出する", () => {
+    for (const dir of ["extensions", "trust", "panel"]) {
+      expect(
+        checkExtensionsPortSource(`src/shell/${dir}/X.tsx`, value).length,
+      ).toBeGreaterThan(0);
+    }
+    expect(
+      checkExtensionsPortSource("src/shell/trust/store.ts", value).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("port.ts だけは、ipc を使える", () => {
+    expect(
+      checkExtensionsPortSource("src/shell/extensions/port.ts", value),
+    ).toEqual([]);
+  });
+
+  it("型の import は、許す", () => {
+    expect(
+      checkExtensionsPortSource(
+        "src/shell/panel/X.tsx",
+        `import type { Foo } from "../../ipc";`,
+      ),
+    ).toEqual([]);
+  });
+
+  it("テストファイルと、対象外のフォルダーは検査しない", () => {
+    expect(
+      checkExtensionsPortSource("src/shell/trust/X.test.tsx", value),
+    ).toEqual([]);
+    expect(checkExtensionsPortSource("src/shell/explorer/X.ts", value)).toEqual(
+      [],
+    );
+  });
+});
+
 describe("checkFrameRuntimeSource", () => {
   it("本体の TS を import すると報告する", () => {
     const file = "packages/frame-runtime/src/a.ts";
@@ -226,5 +271,57 @@ describe("checkFrameRuntimeSource", () => {
     expect(checkFrameRuntimeSource(file, 'import { x } from "./b";')).toEqual(
       [],
     );
+  });
+});
+
+describe("checkMetadata（010: Python ワーカー）", () => {
+  const withWorker = (deps) => [
+    pkg("unnotator-core"),
+    pkg("unnotator-extensions", ["unnotator-core"]),
+    pkg("unnotator-worker", [
+      "unnotator-core",
+      "unnotator-extensions",
+      ...deps,
+    ]),
+    pkg("tokio"),
+    pkg("libc"),
+    pkg("windows-sys"),
+  ];
+  const members = [
+    "unnotator-core",
+    "unnotator-extensions",
+    "unnotator-worker",
+  ];
+  const run = (deps) => checkMetadata(metadata(withWorker(deps), members));
+
+  it("libc・windows-sys がターゲット別なら問題なし", () => {
+    expect(
+      run([
+        { name: "libc", target: "cfg(unix)" },
+        { name: "windows-sys", target: "cfg(windows)" },
+      ]),
+    ).toEqual([]);
+  });
+
+  it("libc・windows-sys がすべてのターゲットに入る書き方は報告する", () => {
+    const problems = run(["libc", "windows-sys"]);
+    expect(problems).toHaveLength(2);
+    expect(problems.join("\n")).toContain("libc");
+    expect(problems.join("\n")).toContain("windows-sys");
+    expect(problems.join("\n")).toContain("ターゲット別");
+  });
+
+  it("非同期の実行基盤（tokio など）を直接の依存にすると報告する", () => {
+    for (const name of ["tokio", "async-std", "smol"]) {
+      const problems = checkMetadata(
+        metadata([...withWorker([name]), pkg(name)], members),
+      );
+      expect(problems.join("\n")).toContain(name);
+    }
+  });
+
+  it("ワーカー以外の crate は、この規則の対象ではない", () => {
+    const members = [pkg("unnotator-core", ["tokio"]), pkg("tokio")];
+    expect(checkMetadata(metadata(members, ["unnotator-core"]))).toEqual([]);
   });
 });

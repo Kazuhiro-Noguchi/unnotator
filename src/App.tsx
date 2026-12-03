@@ -1,9 +1,10 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { createEffect, onMount } from "solid-js";
+import { onPythonRequestFailed } from "./host/host-api/misc";
 import { extensionHost, hostApp, startExtensionHost } from "./host/instance";
-import { detectLanguage, format, t } from "./i18n";
+import { currentLanguage, detectLanguage, format, t } from "./i18n";
 import { commands, events } from "./ipc";
-import { openDirectoryDialog } from "./ipc/dialog";
+import { openDirectoryDialog, openPluginFileDialog } from "./ipc/dialog";
 import { appearance } from "./shell/appearance";
 import { declareCoreCommands } from "./shell/commands/core-commands";
 import { provideCoreHandlers } from "./shell/commands/core-handlers";
@@ -13,6 +14,13 @@ import {
   itemSource,
   provideExplorerCommands,
 } from "./shell/explorer/instance";
+import { InstallDialog } from "./shell/extensions/InstallDialog";
+import { describeFailure } from "./shell/extensions/install-failure";
+import { createInstallFlow } from "./shell/extensions/install-flow";
+import { createPluginPicker } from "./shell/extensions/plugin-picker";
+import { createPort } from "./shell/extensions/port";
+import { registerExtensionsView } from "./shell/extensions/register";
+import { createExtensionSelection } from "./shell/extensions/selection";
 import { projectPort, settingsPort } from "./shell/ipc-port";
 import { defaultKeybindings } from "./shell/keys/defaults";
 import { installKeyDispatcher } from "./shell/keys/dispatch";
@@ -31,6 +39,7 @@ import { provideModeCommands } from "./shell/mode/instance";
 import { NotificationCenter } from "./shell/notify/NotificationCenter";
 import { Toasts } from "./shell/notify/Toasts";
 import { Overlays } from "./shell/overlays/Overlays";
+import { registerPanelViews } from "./shell/panel/register";
 import { reportProblem } from "./shell/problems";
 import { projectData } from "./shell/project-data/instance";
 import { provideEditCommands } from "./shell/properties/instance";
@@ -41,6 +50,7 @@ import {
   ctx,
   keymap,
   layout,
+  logLevel,
   notify,
   projectNameSignal,
   quickAccess,
@@ -50,14 +60,21 @@ import {
   setProjectName,
   setRecentProjects,
   setSettingSaver,
+  settingsPages,
   setUserKeybindings,
   statusStore,
   views,
 } from "./shell/services";
 import {
+  AdvancedPage,
+  createAdvancedSections,
+} from "./shell/settings/AdvancedPage";
+import { registerAdvancedPage } from "./shell/settings/advanced-register";
+import {
   createNativeFolderPicker,
   createProjectActions,
 } from "./shell/settings/folder-picker";
+import { createLogLevelSection } from "./shell/settings/LogLevelSection";
 import {
   createUiSettingsWriter,
   loadUiSettings,
@@ -67,8 +84,17 @@ import { fromContext } from "./shell/solid";
 import { startup } from "./shell/startup";
 import { StatusBar } from "./shell/status/StatusBar";
 import {
+  declareTrustCommands,
+  provideTrustCommands,
+} from "./shell/trust/commands";
+import { openWithTrust } from "./shell/trust/open-flow";
+import { bindTrustStatus } from "./shell/trust/status";
+import { createTrustStore } from "./shell/trust/store";
+import { TrustDialog } from "./shell/trust/TrustDialog";
+import {
   askCloseDecision,
   dialogFolderPicker,
+  openSettingsPage,
   setAboutOpen,
   setPaletteOpen,
   setSettingsOpen,
@@ -89,7 +115,12 @@ const actions = createProjectActions({
       title: t(purpose === "new" ? "folder.title.new" : "folder.title.open"),
     }),
   open: async (folder, create) => {
-    const result = await commands.projectOpen(folder, create);
+    // 信頼の判定と制限の準備は、プロジェクトのデータを開く前に済ませる（011 R2）。
+    const result = await openWithTrust({
+      trust: trustStore,
+      folder,
+      open: () => commands.projectOpen(folder, create),
+    });
     void extensionHost.startup().catch(() => {});
     void editorPreferences.load();
     return { kind: result.kind };
@@ -102,6 +133,7 @@ const actions = createProjectActions({
     await commands.projectClose(action);
     hostApp.suggestions.clearAll();
     await extensionHost.shutdown();
+    await trustStore.close();
     editorPreferences.clear();
     setProjectName(null);
     await explorer.close();
@@ -147,10 +179,12 @@ provideCoreHandlers({
         layout.selectPrimarySidebarView(view);
       }
     },
+    showBottomView: (view) => layout.selectBottomTab(view),
   },
   appearance,
   openPalette: () => setPaletteOpen(true),
   openSettings: () => setSettingsOpen(true),
+  openSettingsPage,
   openAbout: () => setAboutOpen(true),
 });
 provideExplorerCommands(commandRegistry, notify);
@@ -177,6 +211,8 @@ if (import.meta.env.DEV || import.meta.env.VITE_UNNO_DEV_TOOLS === "1") {
           import("./shell/dev/measure-properties").then((m) =>
             m.measureProperties(),
           ),
+        measureExtensions: () =>
+          import("./shell/extensions/perf").then((m) => m.measureAll()),
       }),
     ),
   );
@@ -185,6 +221,90 @@ registerCoreViews(views, {
   createNew: () => void commandRegistry.execute("core.project.new"),
   openFolder: () => void commandRegistry.execute("core.project.open"),
 });
+// [導入…]: ファイルを選び（`.unnoplugin`）、確認のダイアログ（InstallDialog）で権限を選んで導入する。完了・失敗は通知する。
+const extensionsPort = createPort();
+// プロジェクトの信頼（制限モード）。`actions.open`・`actions.close` から呼ぶ（呼ばれるのは、組み立てのあと）。
+const trustStore = createTrustStore({
+  port: extensionsPort,
+  host: {
+    setRestricted: (on) => extensionHost.setRestricted(on),
+    deactivateAll: () => extensionHost.manager.deactivateAll(),
+    trigger: (event) => extensionHost.trigger(event),
+    blockedCounts: () => extensionHost.blockedCounts(),
+    onDidChangeBlocked: (listener) =>
+      extensionHost.onDidChangeBlocked(listener),
+  },
+  onError: (_error, kind) => notify("error", t(`trust.error.${kind}`)),
+});
+declareTrustCommands(commandRegistry);
+provideTrustCommands(commandRegistry, trustStore);
+bindTrustStatus({ store: trustStore, status: statusStore });
+const advancedSections = createAdvancedSections();
+advancedSections.add(createLogLevelSection({ store: logLevel }));
+// 問題の行から、サイドバーの該当の拡張機能を選ぶ。
+const extensionSelection = createExtensionSelection();
+registerAdvancedPage({
+  pages: settingsPages,
+  render: () => (
+    <AdvancedPage
+      port={extensionsPort}
+      trust={trustStore}
+      sections={advancedSections}
+    />
+  ),
+});
+const installFlow = createInstallFlow({
+  port: extensionsPort,
+  pick: createPluginPicker(openPluginFileDialog, dialogFolderPicker),
+  language: currentLanguage,
+  onDone: (result) =>
+    notify(
+      "info",
+      result.alreadyInstalled
+        ? t("extensions.install.alreadyInstalled")
+        : format(t("extensions.install.done"), {
+            name: result.id,
+            version: result.version,
+          }),
+    ),
+  onFailed: (failure) => notify("error", describeFailure(failure).text),
+});
+const extensionsView = registerExtensionsView({
+  views,
+  port: extensionsPort,
+  onInstall: () => void installFlow.start(),
+  trust: trustStore,
+  selection: extensionSelection,
+  notify,
+  projectFolder: {
+    get: () => trustStore.state().folder,
+    subscribe: trustStore.subscribe,
+  },
+});
+// ボトムパネルの「出力」「ジョブ」「問題」。
+const panelViews = registerPanelViews({
+  views,
+  port: extensionsPort,
+  extensions: extensionsView.store,
+  status: statusStore,
+  ctx,
+  trust: trustStore,
+  logLevel,
+  onChooseTrust: () => trustStore.openChooser(),
+  // 出力ビューで、その拡張機能を選ぶのは registerPanelViews の中。ここは、パネルを前に出すだけ。
+  onOpenOutput: () => layout.selectBottomTab("output"),
+  onOpenExtension: (extId) => {
+    const { primarySidebar } = layout.get();
+    if (!(primarySidebar.visible && primarySidebar.view === "extensions")) {
+      layout.selectPrimarySidebarView("extensions");
+    }
+    extensionSelection.select(extId);
+  },
+});
+// Python 要求の失敗応答が `start_blocked` なら、起動の遮断の問題にする。
+onPythonRequestFailed((extId, data) =>
+  panelViews.blocked?.reportFailure(extId, data),
+);
 
 // 新規ファイルの確認（走査）の進み具合を、ステータスバーのメッセージに出す。
 // 終わったら完了を知らせ、少し待ってから消す。
@@ -224,6 +344,7 @@ async function applySettings(): Promise<void> {
   quickAccess.setAll(settings.quickAccess);
   appearance.applyTheme(settings.theme);
   appearance.applyLanguage(settings.language);
+  logLevel.set(settings.logLevel, false);
   setUserKeybindings(settings.keybindings);
   keymap.setLayer("user", "user", settings.keybindings);
   setRecentProjects(settings.recentProjects);
@@ -298,6 +419,8 @@ export function App() {
       <Toasts />
       <NotificationCenter />
       <Overlays />
+      <InstallDialog flow={installFlow} />
+      <TrustDialog store={trustStore} />
     </>
   );
 }

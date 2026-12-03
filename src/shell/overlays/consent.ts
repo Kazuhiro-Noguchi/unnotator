@@ -1,11 +1,17 @@
 // 権限の確認ダイアログの状態。内容は呼び出し側（ホスト）が決め、拡張機能は指定できない。
 import { createSignal } from "solid-js";
+import type { PermissionRisk } from "../extensions/port";
 
 export interface ConsentRequest {
   extId: string;
   /** 表示する名前（登録簿の表示名。無ければ ID）。 */
   name: string;
-  permissions: { permission: string; warning: boolean }[];
+  permissions: {
+    permission: string;
+    warning: boolean;
+    /** 権限の強さ。無ければ、`warning` が真なら network、偽なら normal として描く。 */
+    risk?: PermissionRisk;
+  }[];
   resolve: (granted: boolean) => void;
 }
 

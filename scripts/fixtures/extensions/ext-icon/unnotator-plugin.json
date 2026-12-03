@@ -1,0 +1,11 @@
+{
+  "id": "com.unitos.ext-icon",
+  "version": "1.0.0",
+  "displayName": "アイコンの試験用",
+  "description": "マニフェストの icon（assets/icon.svg）を設定した、画面確認用の拡張機能。何もしない。",
+  "publisher": "unitos",
+  "engines": { "unnotator": "^0.0.1" },
+  "main": "dist/index.js",
+  "icon": "assets/icon.svg",
+  "permissions": ["project.read"]
+}

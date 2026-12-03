@@ -5,6 +5,7 @@ import { createRibbonModel } from "../shell/ribbon/model";
 import { createStatusStore } from "../shell/status/store";
 import { makeProblemSink } from "../shell/testing/fakes";
 import { createContext } from "../shell/when/context";
+import { ActivationManager } from "./activation";
 import { createContributesSync } from "./contributes";
 import type { ExtensionInfo } from "./service";
 
@@ -125,5 +126,49 @@ describe("contributes の反映（FR-011）", () => {
     t.sync.sync();
     const result = await t.commands.execute("com.x/draw");
     expect(result).toEqual({ ok: false, reason: "failed" });
+  });
+
+  it("制限中でも、コマンドの実行（onCommand）は explicit で通り、拡張機能が起動する", async () => {
+    const started: string[] = [];
+    const manager = new ActivationManager({
+      start: async (id) => {
+        started.push(id);
+      },
+      stop: async () => {},
+      satisfies: () => true,
+    });
+    manager.setExtensions([
+      {
+        id: "com.x",
+        version: "1.0.0",
+        activationEvents: ["onCommand:com.x/draw"],
+        dependencies: {},
+        enabled: true,
+      },
+    ]);
+    manager.setRestricted(true);
+    const t = setup([info("com.x", draw)]);
+    const real = createContributesSync({
+      targets: {
+        ctx: createContext(),
+        commands: t.commands,
+        keymap: t.keymap,
+        ribbon: t.ribbon,
+        status: t.status,
+      },
+      host: {
+        infos: () => [info("com.x", draw)],
+        onDidRefresh: () => () => {},
+        trigger: async (event) => {
+          await manager.trigger(event);
+          t.commands.provide("com.x/draw", async () => "real");
+        },
+      },
+    });
+    real.sync();
+    const result = await t.commands.execute("com.x/draw");
+    expect(started).toEqual(["com.x"]);
+    expect(manager.blockedCounts().size).toBe(0);
+    expect(result).toEqual({ ok: true, value: "real" });
   });
 });

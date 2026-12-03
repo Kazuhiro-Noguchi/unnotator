@@ -58,6 +58,30 @@ impl AppPaths {
         self.cache.join("previews")
     }
 
+    /// Python ワーカーの環境（`python/envs/<id>/<version>/`。`UV_PROJECT_ENVIRONMENT`）。
+    pub fn python_env_dir(&self, id: &str, version: &str) -> Result<PathBuf, ExtensionError> {
+        check_id(id)?;
+        check_version(version)?;
+        Ok(self.data.join("python").join("envs").join(id).join(version))
+    }
+
+    /// 拡張機能ごとの Python ワーカーのログ（`python/logs/<id>.log`）。
+    pub fn python_log_file(&self, id: &str) -> Result<PathBuf, ExtensionError> {
+        check_id(id)?;
+        Ok(self.data.join("python").join("logs").join(format!("{id}.log")))
+    }
+
+    /// uv のキャッシュ（`UV_CACHE_DIR`）。ポータブル版でも、アプリの領域の中に収める。
+    pub fn uv_cache_dir(&self) -> PathBuf {
+        self.cache.join("uv")
+    }
+
+    /// ワーカーの 1 回の起動ごとのブロブの置き場（`blobs/<回>/`。`initialize` の `blobDir`）。
+    pub fn worker_blobs_dir(&self, session: &str) -> Result<PathBuf, ExtensionError> {
+        check_session(session)?;
+        Ok(self.blobs_dir().join(session))
+    }
+
     /// `extensions/<id>/<version>/`。`id`・`version` が置き場の外に出る形なら拒む。
     pub fn extension_dir(&self, id: &str, version: &str) -> Result<PathBuf, ExtensionError> {
         check_id(id)?;
@@ -98,6 +122,23 @@ pub fn check_version(version: &str) -> Result<(), ExtensionError> {
     } else {
         Err(ExtensionError::Invalid(format!(
             "版として使えません: {version:?}"
+        )))
+    }
+}
+
+/// ワーカーの回の ID として、フォルダ名に使える形か（英数・`-`・`_`。先頭は英数）。
+pub fn check_session(session: &str) -> Result<(), ExtensionError> {
+    let ok = !session.is_empty()
+        && session.len() <= 64
+        && session.as_bytes()[0].is_ascii_alphanumeric()
+        && session
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if ok {
+        Ok(())
+    } else {
+        Err(ExtensionError::Invalid(format!(
+            "ワーカーの回の ID として使えません: {session:?}"
         )))
     }
 }

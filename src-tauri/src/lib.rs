@@ -1,14 +1,18 @@
 //! unnotator アプリ本体（Tauri）。
 
+pub mod app_log;
 pub mod asset_commands;
 pub mod commands;
 pub mod extension_commands;
 pub mod open_commands;
 pub mod project_commands;
+pub mod python_bridge;
+pub mod python_commands;
 pub mod query_commands;
 pub mod selftest;
 pub mod settings_commands;
 pub mod tree_commands;
+pub mod trust_commands;
 pub mod unno_protocol;
 
 #[cfg(test)]
@@ -20,7 +24,7 @@ use std::time::Instant;
 
 use specta_typescript::Typescript;
 use tauri::Manager;
-use tauri_specta::{Builder, collect_commands, collect_events};
+use tauri_specta::{Builder, Event, collect_commands, collect_events};
 
 static PROCESS_START: OnceLock<Instant> = OnceLock::new();
 
@@ -35,8 +39,10 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
         .commands(collect_commands![
             commands::app_info,
             commands::report_ready,
+            commands::report_frontend_error,
             selftest::report_selftest,
             extension_commands::extension_install,
+            extension_commands::extension_inspect,
             extension_commands::extension_remove,
             extension_commands::extension_list,
             extension_commands::extension_problems,
@@ -62,12 +68,19 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             extension_commands::ext_project_file_read,
             extension_commands::ext_project_file_write,
             extension_commands::ext_log,
-            extension_commands::devmode_get,
-            extension_commands::devmode_set,
-            extension_commands::devmode_add_folder,
-            extension_commands::devmode_remove_folder,
+            extension_commands::ext_host_log,
+            extension_commands::ext_output_tail,
             extension_commands::media_rules_override,
             extension_commands::blob_dir,
+            python_commands::ext_python_request,
+            python_commands::ext_python_cancel,
+            python_commands::ext_python_read_blob,
+            python_commands::python_state,
+            python_commands::python_retry,
+            python_commands::python_stop,
+            python_commands::python_log_tail,
+            python_commands::python_set_policy,
+            python_commands::python_cancel_job,
             project_commands::project_open,
             project_commands::project_close,
             project_commands::project_save,
@@ -108,7 +121,12 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             settings_commands::settings_layer,
             settings_commands::settings_warnings,
             settings_commands::settings_reload,
-            settings_commands::extensions_check
+            settings_commands::extensions_check,
+            trust_commands::trust_status,
+            trust_commands::trust_set,
+            trust_commands::trust_list,
+            trust_commands::recommendations_dismissed,
+            trust_commands::recommendations_dismiss
         ])
         .events(collect_events![
             project_commands::ProjectChanged,
@@ -118,7 +136,10 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             settings_commands::SettingsChangedEvent,
             extension_commands::ExtensionsChanged,
             extension_commands::PermissionsChanged,
-            extension_commands::DevExtensionChanged
+            extension_commands::ExtensionOutputEvent,
+            python_commands::PythonStateEvent,
+            python_commands::PythonProgressEvent,
+            python_commands::PythonJobEvent
         ])
 }
 
@@ -145,7 +166,28 @@ pub fn app_paths(app: &tauri::App) -> Result<unnotator_extensions::paths::AppPat
 /// アプリを起動する。
 pub fn run() {
     process_start();
-    tracing_subscriber::fmt::init();
+    {
+        // 端末への出力（これまでどおり、情報以上）と、「出力」へのアプリ本体のログ（`app_log`）。
+        use tracing_subscriber::filter::LevelFilter;
+        use tracing_subscriber::prelude::*;
+        // 環境変数 `UNNOTATOR_LOG`（debug / info / warn / error）があれば、「出力」の全部（アプリ本体・拡張機能・Python）を、
+        // そのレベル以上で標準エラー出力に出す（アプリ本体の端末出力は、これに一本化する）。なければ、これまでどおり。
+        let terminal = unnotator_extensions::output::set_terminal_level(
+            std::env::var("UNNOTATOR_LOG").ok().as_deref(),
+        );
+        let fmt =
+            (!terminal).then(|| tracing_subscriber::fmt::layer().with_filter(LevelFilter::INFO));
+        tracing_subscriber::registry()
+            .with(fmt)
+            .with(app_log::AppLogLayer)
+            .init();
+    }
+
+    // 画面が起動しないときに、ログに警告を出す（計測モードは、最初の描画で終了するので不要）。
+    let measuring = std::env::var(commands::MEASURE_STARTUP_ENV).ok();
+    if !commands::is_measure_startup(measuring.as_deref()) {
+        commands::watch_frontend_ready();
+    }
 
     let builder = ipc_builder();
 
@@ -167,6 +209,7 @@ pub fn run() {
             })
             .invoke_handler(builder.invoke_handler())
             .setup(move |app| {
+                app_log::set_app_handle(app.handle());
                 builder.mount_events(app);
                 #[cfg(target_os = "macos")]
                 install_quit_menu(app)?;
@@ -191,10 +234,15 @@ pub fn run() {
                     blobs,
                     unnotator_core::serve::PreviewCache::new(paths.previews_dir()),
                 );
-                let runtime = extension_commands::ExtensionRuntime::new(paths, &serve);
+                let runtime = extension_commands::ExtensionRuntime::new(paths.clone(), &serve);
+                app.manage(python_commands::PythonRuntime::new(app.handle().clone(), paths));
                 app.manage(serve);
                 app.manage(runtime);
-                extension_commands::start_dev_watch(app.handle());
+                // 設定の変更を、宣言しているキーが変わった拡張機能のワーカーへ伝える
+                let settings_app = app.handle().clone();
+                settings_commands::SettingsChangedEvent::listen(app, move |event| {
+                    python_commands::settings_changed(&settings_app, &event.payload.0.keys);
+                });
                 Ok(())
             })
             .build(tauri::generate_context!());
@@ -224,6 +272,11 @@ fn divert_quit(app: &tauri::AppHandle) -> bool {
 
 /// Dock の「終了」などは、ウィンドウの閉じる要求を通らずに終了の要求になる。
 fn on_run_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
+    // アプリが終わるとき、Python ワーカーを止める（`shutdown` → `exit` → 猶予のあとに強制終了）
+    if matches!(event, tauri::RunEvent::Exit) {
+        python_commands::stop_all(app);
+        return;
+    }
     if let tauri::RunEvent::ExitRequested {
         api, code: None, ..
     } = event

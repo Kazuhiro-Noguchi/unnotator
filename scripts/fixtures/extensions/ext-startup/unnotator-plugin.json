@@ -1,0 +1,12 @@
+{
+  "id": "com.unitos.ext-startup",
+  "version": "1.0.0",
+  "displayName": "Startup",
+  "publisher": "unitos",
+  "engines": { "unnotator": "^0.0.1" },
+  "main": "dist/index.js",
+  "activationEvents": ["onStartup", "onMediaType:text"],
+  "contributes": {
+    "mediaTypes": [{ "id": "text", "title": "Text", "extensions": [".txt"] }]
+  }
+}

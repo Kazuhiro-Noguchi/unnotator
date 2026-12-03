@@ -80,6 +80,12 @@ pub const CORE_KEYS: &[CoreKey] = &[
         kind: ValueKind::String,
         default_json: r#""system""#,
     },
+    // ログレベル（`debug` / `info` / `warn` / `error`）。出力に出す行と、アプリ本体が出すログの下限（拡張機能の計測など）。
+    CoreKey {
+        name: "ui.logLevel",
+        kind: ValueKind::String,
+        default_json: r#""info""#,
+    },
     CoreKey {
         name: "ui.layout",
         kind: ValueKind::Json,

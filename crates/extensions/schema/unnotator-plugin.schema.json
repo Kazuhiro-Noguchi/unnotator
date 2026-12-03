@@ -49,14 +49,8 @@
       "uniqueItems": true,
       "items": {
         "enum": [
-          "assets.read",
-          "assets.metadata",
-          "annotations.read",
-          "annotations.write",
-          "labels.read",
-          "labels.write",
-          "project.status",
-          "project.files",
+          "project.read",
+          "project.write",
           "fs.export",
           "fs.import",
           "python.spawn",

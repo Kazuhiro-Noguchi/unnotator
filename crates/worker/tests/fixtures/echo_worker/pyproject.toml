@@ -1,0 +1,9 @@
+[project]
+name = "echo-worker"
+version = "0.0.1"
+description = "unnotator 010 のテスト用ワーカー（標準ライブラリだけ）"
+requires-python = ">=3.9"
+dependencies = []
+
+[tool.uv]
+package = false

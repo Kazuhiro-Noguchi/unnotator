@@ -1,4 +1,4 @@
-import { createSignal, For, Show } from "solid-js";
+import { createEffect, createSignal, For, on, Show } from "solid-js";
 import type { MessageKey } from "../../i18n";
 import { format } from "../../i18n";
 import { appearance } from "../appearance";
@@ -16,6 +16,7 @@ import {
 } from "../services";
 import { fromStore, useLanguage, useT } from "../solid";
 import { resolveTitle } from "../title";
+import { setSettingsPageRequest, settingsPageRequest } from "../ui-state";
 import { Dialog } from "./Dialog";
 
 /** 外観（テーマ・言語）。 */
@@ -212,6 +213,14 @@ export default function SettingsPage(props: { onClose: () => void }) {
   const [selected, setSelected] = createSignal("appearance");
   const [collapsed, setCollapsed] = createSignal<Record<string, boolean>>({});
   const page = () => settingsPages.find(selected());
+  // コマンド（詳細設定を開く など）からの、ページの指定。
+  createEffect(
+    on(settingsPageRequest, (request) => {
+      if (request === null) return;
+      if (settingsPages.find(request)) setSelected(request);
+      setSettingsPageRequest(null);
+    }),
+  );
 
   return (
     <Dialog title={t("settings.title")} onClose={props.onClose} wide>

@@ -1,18 +1,18 @@
 {
-  "id": "dev.spike.writer",
+  "id": "com.unnotator.spike.writer",
   "version": "0.0.1",
   "engines": { "unnotator": "^0.0.1" },
   "main": "dist/index.js",
   "activationEvents": ["onStartup"],
-  "extensionDependencies": { "dev.spike.base": "^0.0.1" },
-  "permissions": ["assets.read", "annotations.read", "annotations.write"],
+  "extensionDependencies": { "com.unnotator.spike.base": "^0.0.1" },
+  "permissions": ["project.read", "project.write"],
   "contributes": {
     "annotationTypes": [
       {
         "id": "rect",
         "version": 1,
         "title": "Rect",
-        "mediaTypes": ["dev.spike.base/text"],
+        "mediaTypes": ["com.unnotator.spike.base/text"],
         "selectorSchema": {
           "type": "object",
           "required": ["x", "y", "w", "h"],

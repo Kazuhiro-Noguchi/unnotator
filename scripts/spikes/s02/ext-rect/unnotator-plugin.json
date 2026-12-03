@@ -1,8 +1,8 @@
 {
-  "id": "dev.spike.rect",
+  "id": "com.unnotator.spike.rect",
   "version": "0.0.1",
   "engines": { "unnotator": "^0.0.1" },
   "main": "dist/index.js",
   "activationEvents": ["onStartup"],
-  "extensionDependencies": { "dev.spike.base": "^0.0.1" }
+  "extensionDependencies": { "com.unnotator.spike.base": "^0.0.1" }
 }

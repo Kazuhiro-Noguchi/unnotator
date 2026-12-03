@@ -56,7 +56,6 @@ const EXPECTED_IDS = [
   "core.project.settings",
   "core.extensions.manage",
   "core.extensions.install",
-  "core.extensions.devMode",
   "core.extensions.pythonJobs",
   "core.primarySidebar.show.explorer",
   "core.primarySidebar.show.labels",

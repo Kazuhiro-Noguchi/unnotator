@@ -7,6 +7,8 @@
   </head>
   <body>
     <div id="root"></div>
+    <!-- 画面の起動エラーを、アプリのログへ送る。モジュールより先に、通常のスクリプトとして読む -->
+    <script src="/boot-error.js"></script>
     <script type="module" src="/index.tsx"></script>
   </body>
 </html>

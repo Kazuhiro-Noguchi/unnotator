@@ -195,7 +195,6 @@ export const CORE_COMMANDS: readonly CoreCommandDef[] = [
   def("core.view.language.set", "言語", "Language", {
     icon: "$(language)",
   }),
-
   // プロジェクトの設定
   // ラベル・関係・グループの種類・属性スキーマを、1 つの編集画面（008）で扱う。
   def("core.project.schema", "スキーマ", "Schema", {
@@ -213,9 +212,6 @@ export const CORE_COMMANDS: readonly CoreCommandDef[] = [
   }),
   def("core.extensions.install", "インストール", "Install", {
     icon: "$(install)",
-  }),
-  def("core.extensions.devMode", "開発者モード", "Developer mode", {
-    icon: "$(developer)",
   }),
   def("core.extensions.pythonJobs", "Python ジョブ", "Python jobs", {
     icon: "$(jobs)",

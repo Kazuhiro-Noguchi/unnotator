@@ -79,6 +79,68 @@
   font-weight: 600;
 }
 
+.tab-list {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.tab-list button {
+  flex: none;
+}
+
+.tab-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-weight: 400;
+}
+
+.tab-strip {
+  position: relative;
+}
+
+.tab-overflow {
+  flex: none;
+}
+
+.tab-overflow-menu {
+  position: absolute;
+  top: 100%;
+  left: 8px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 140px;
+  padding: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-island);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--color-fg) 20%, transparent);
+}
+
+.tab-overflow-menu button {
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-fg);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.tab-overflow-menu button:hover {
+  background: var(--state-hover);
+}
+
+.tab-overflow-menu button[aria-checked="true"] {
+  font-weight: 600;
+}
+
 .tab-strip button {
   border: 0;
   border-bottom: 2px solid transparent;
@@ -1920,7 +1982,8 @@ fieldset.ribbon-group {
 .button:disabled,
 .button.primary:disabled,
 .button.icon-button:disabled,
-.button.danger:disabled {
+.button.danger:disabled,
+.button.uninstall:disabled {
   border-color: var(--color-border);
   background: transparent;
   color: var(--color-fg-disabled);
@@ -2022,4 +2085,897 @@ fieldset.ribbon-group {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-style: italic;
+}
+
+/* サイドバー「拡張機能」（011）。 */
+.extensions-view {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.extensions-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 6px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.extensions-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 24px 16px;
+  color: var(--color-fg-muted);
+  text-align: center;
+}
+
+.extensions-error {
+  margin: 0;
+  padding: 6px 8px;
+  color: var(--color-danger);
+}
+
+.extensions-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.extension-row {
+  border-bottom: 1px solid var(--color-border);
+}
+
+/* 行全体が 1 つのボタン（クリックで詳細のダイアログ）。見た目は、ふつうの行。 */
+.extension-row-button {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 0 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.extension-row-button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+.extension-row:hover {
+  background: var(--color-surface-hover);
+}
+
+.extension-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-fg);
+}
+
+.extension-publisher.publisher-none {
+  font-style: italic;
+}
+
+/* 発行元は、名前の下（以前は版を出していた場所）に出す。 */
+.extension-publisher {
+  grid-column: 2;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-fg-muted);
+  font-size: 11px;
+}
+
+.extension-status {
+  grid-column: 3;
+  grid-row: 1;
+  font-size: 11px;
+  color: var(--color-success);
+}
+
+.extension-status[data-status="disabled"] {
+  color: var(--color-fg-muted);
+}
+
+.extension-status[data-status="problem"] {
+  color: var(--color-danger);
+}
+
+.extension-status[data-status="missingDependency"],
+.extension-status[data-status="versionMismatch"] {
+  color: var(--color-warning);
+}
+
+/* 拡張機能の行の詳細 */
+.extension-detail {
+  grid-column: 1 / -1;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+
+.extension-description {
+  margin: 0 0 6px;
+  color: var(--color-fg-muted);
+}
+
+/* 導入の確認・権限の一覧 */
+.install-name {
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+}
+
+.install-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+  margin: 0 0 8px;
+}
+
+.install-facts dt {
+  color: var(--color-fg-muted);
+}
+
+.install-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.install-description {
+  margin: 0 0 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.install-section {
+  margin: 10px 0 6px;
+}
+
+.install-hint {
+  margin: 6px 0 0;
+  color: var(--color-fg-muted);
+}
+
+.install-failure {
+  margin: 0 0 8px;
+  color: var(--color-danger);
+  overflow-wrap: anywhere;
+}
+
+.install-problems {
+  margin: 0 0 8px;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+
+.permission-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  overflow-wrap: anywhere;
+}
+
+.permission-head {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.permission-name {
+  font-weight: 600;
+}
+
+.permission-note {
+  order: 2;
+  flex-basis: 100%;
+  color: var(--color-fg-muted);
+}
+
+.permission-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  order: 1;
+  margin-left: auto;
+}
+
+.permission-state {
+  color: var(--color-fg-muted);
+}
+
+.permission-decision {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.permission-decision .button[aria-pressed="true"] {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+/* 強い権限（risk が code）は、警告色の太い枠で別に見せる。network は警告色の文字。 */
+.permission-row.permission-strong {
+  grid-column: 1 / -1;
+  border: 2px solid var(--color-warning);
+}
+
+.permission-row.permission-strong .permission-name,
+.permission-row.permission-warning .permission-name,
+.permission-row.permission-strong .permission-head,
+.permission-row.permission-warning .permission-head {
+  color: var(--color-warning);
+}
+
+.permission-badge {
+  margin-left: auto;
+  padding: 0 6px;
+  border: 1px solid var(--color-warning);
+  border-radius: 2px;
+  color: var(--color-warning);
+  font-size: 11px;
+}
+
+/* ボトムパネル「ジョブ」「問題」 */
+.panel-view {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 8px;
+  overflow: auto;
+  color: var(--color-fg);
+}
+
+.panel-heading {
+  margin: 0 0 4px;
+  font-size: 12px;
+  color: var(--color-fg-muted);
+}
+
+.panel-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.panel-empty {
+  margin: 0;
+  color: var(--color-fg-muted);
+}
+
+.worker-row,
+.job-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.worker-row:hover,
+.job-row:hover {
+  background: var(--color-surface-hover);
+}
+
+.worker-ext,
+.job-ext {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.worker-state[data-display="crashed"],
+.worker-state[data-display="envFailed"],
+.worker-state[data-display="disabled"] {
+  color: var(--color-warning);
+}
+
+.worker-reason,
+.job-method,
+.job-message,
+.job-phase {
+  color: var(--color-fg-muted);
+}
+
+.worker-progress,
+.job-progress {
+  width: 120px;
+  height: 6px;
+}
+
+.panel-actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.panel-error {
+  flex-basis: 100%;
+  color: var(--color-warning);
+}
+
+.problem-group-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--color-fg);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.problem-group-toggle:hover {
+  background: var(--color-surface-hover);
+}
+
+.problem-group-count {
+  color: var(--color-fg-muted);
+  font-weight: normal;
+}
+
+.problem-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 6px 8px 6px 20px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.problem-title {
+  font-weight: 600;
+}
+
+.problem-body {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--color-fg-muted);
+}
+
+.problem-detail {
+  flex-basis: 100%;
+  color: var(--color-fg-muted);
+  font-size: 11px;
+}
+
+.problem-detail-text {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 制限モード（011 T059）: サイドバーの帯・止めた起動の印・信頼のダイアログ・信頼したフォルダの一覧。 */
+.restricted-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 8px;
+  border: 1px solid var(--color-warning);
+  border-radius: var(--radius-md);
+}
+
+.restricted-text,
+.restricted-blocked {
+  margin: 0;
+}
+
+.restricted-text {
+  color: var(--color-warning);
+}
+
+.restricted-blocked,
+.extension-restricted {
+  color: var(--color-fg-muted);
+  font-size: 11px;
+}
+
+.extension-restricted {
+  grid-column: 1 / -1;
+}
+
+.trust-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.trust-dialog p {
+  margin: 0;
+}
+
+.trust-folder-path,
+.trusted-folder-path {
+  color: var(--color-fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.trust-detail,
+.advanced-section .settings-help {
+  color: var(--color-fg-muted);
+}
+
+.trusted-folders {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.trusted-folder {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* 拡張機能の一覧の操作（検索・スイッチ・削除の確認・有効にできない理由） */
+.extensions-search {
+  padding: 6px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.extension-search {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.extensions-no-match {
+  margin: 0;
+  padding: 12px 8px;
+  color: var(--color-fg-muted);
+}
+
+.extension-reason {
+  grid-column: 1 / -1;
+  margin: 4px 0 0;
+  color: var(--color-warning);
+  overflow-wrap: anywhere;
+}
+
+.delete-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.delete-dialog p {
+  margin: 0;
+}
+
+.delete-project-data {
+  color: var(--color-fg-muted);
+}
+
+.delete-env-label,
+.publisher-confirm-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 発行元の確認（警告の枠）。強い権限の枠とは別の、固定の要素。 */
+.publisher-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+  padding: 8px;
+  border: 1px solid var(--color-warning);
+  border-radius: var(--radius-xl);
+}
+
+.publisher-confirm {
+  min-width: 0;
+}
+
+.publisher-confirm > legend {
+  padding: 0 4px;
+  font-weight: 600;
+  color: var(--color-warning);
+}
+
+.publisher-confirm p {
+  margin: 0;
+}
+
+.publisher-confirm small {
+  color: var(--color-fg-muted);
+}
+
+/* サイドバー「推奨」の節 */
+.recommendations {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.recommendations-title {
+  margin: 0;
+  font-size: 12px;
+}
+
+.recommendations-hint,
+.recommendations-unreadable {
+  margin: 0;
+  color: var(--color-fg-muted);
+}
+
+.recommendations-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.recommendation-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 8px;
+}
+
+.recommendation-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-fg);
+}
+
+.recommendation-kind,
+.recommendation-range {
+  color: var(--color-fg-muted);
+  font-size: 11px;
+}
+
+.recommendation-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 6px;
+}
+
+/* ボトムパネル「出力」 */
+.output-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.output-search {
+  width: 160px;
+  padding: 2px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-fg);
+}
+
+.output-scope,
+.output-level-filter {
+  max-width: 160px;
+  padding: 2px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-fg);
+}
+
+.output-ext,
+.output-kind {
+  max-width: 240px;
+  padding: 2px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-fg);
+}
+
+.output-lines {
+  display: flex;
+  flex-direction: column;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+}
+
+.output-line {
+  display: block;
+  padding: 1px 4px;
+}
+
+.output-time,
+.output-level {
+  margin-right: 8px;
+  color: var(--color-fg-muted);
+}
+
+.output-line[data-level="error"] .output-level {
+  color: var(--color-danger);
+}
+
+.output-line[data-level="warn"] .output-level {
+  color: var(--color-warning);
+}
+
+/* 1 行は、時刻・レベル・発生元・本文を続けて流す。右端で折り返した続きは、行頭（時刻の下）から始まる。 */
+.output-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 拡張機能の行（問題からの移動で選ばれたもの） */
+.extension-row[aria-current="true"] {
+  background: var(--color-selection);
+  color: var(--color-on-selection);
+}
+
+/* 権限のアイコン・トグルスイッチ */
+.permission-icon {
+  display: inline-flex;
+  flex: none;
+}
+
+.toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.toggle-switch {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 18px;
+  margin: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.toggle-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--color-fg-muted);
+  transition: transform 0.12s;
+}
+
+.toggle-switch:checked {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+}
+
+.toggle-switch:checked::after {
+  background: var(--color-bg);
+  transform: translateX(16px);
+}
+
+.toggle-switch:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.toggle-switch:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* 権限の一覧: 1 行に 2 枚まで（狭ければ 1 枚） */
+.permission-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.permission-row.permission-warning {
+  grid-column: 1 / -1;
+}
+
+/* 詳細ダイアログ: 名前の行の右端に [削除] */
+.extension-detail-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: 12px;
+}
+
+.extension-detail-head .extension-icon {
+  grid-row: 1 / span 2;
+}
+
+.extension-detail-head .extension-detail-titles {
+  min-width: 0;
+}
+
+.extension-detail-head .install-name {
+  margin: 0;
+}
+
+/* タイトル行のすぐ下: 発行元 | バージョン */
+.extension-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin: 2px 0 0;
+  color: var(--color-fg-muted);
+  font-size: 12px;
+}
+
+.extension-detail-sep {
+  color: var(--color-border);
+}
+
+/* [アンインストール]: [詳細] と同じ枠つきのボタン（.button）で、枠と文字だけ赤 + ゴミ箱のアイコン。
+   既存の .button.danger（枠なしの赤い文字）とは別の種類。詳細ダイアログと、確認ダイアログで使う。 */
+.button.uninstall {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+
+/* 詳細ダイアログの右上: 有効 / 無効のスイッチと [アンインストール] */
+.extension-detail-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+/* 拡張機能のアイコン（画像、または既定のブロックの絵）。行では左端に、2 行ぶんの高さで出す。 */
+.extension-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-fg-muted);
+}
+
+.extension-icon-image {
+  display: block;
+  object-fit: contain;
+}
+
+.extension-row-button .extension-icon {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  margin-right: 8px;
+}
+
+.extension-row-button .extension-name {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.extension-row-button .extension-restricted,
+.extension-row-button .extension-reason {
+  grid-column: 1 / -1;
+}
+
+.extension-detail-head .extension-icon {
+  margin-top: 2px;
+  margin-right: 4px;
+}
+
+/* 出力: 1 行は「レベル・発生元・本文」。発生元は、拡張機能の名前 / 「名前 · Python」/ 「アプリ本体（› 拡張機能の名前）」 */
+.output-origin {
+  margin-right: 8px;
+  color: var(--color-fg-muted);
+  white-space: nowrap;
+}
+
+.output-line[data-origin="app"] .output-origin {
+  font-style: italic;
+}
+
+.output-line[data-level="debug"] {
+  color: var(--color-fg-muted);
+}
+
+.output-search {
+  min-width: 120px;
+}
+
+/* 詳細設定「ログ」: ログレベルの選択 */
+.log-level-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.extension-detail-tabs {
+  margin-top: 8px;
+  padding-inline: 0;
+  background: transparent;
+}
+
+.extension-detail-body {
+  padding-top: 10px;
+}
+
+.extension-detail-summary {
+  grid-column: 2 / -1;
+  margin: 2px 0 0;
+  color: var(--color-fg-muted);
+  font-weight: 400;
+}
+
+.markdown h4,
+.markdown h5,
+.markdown h6 {
+  margin: 12px 0 4px;
+}
+
+.markdown p,
+.markdown ul,
+.markdown ol,
+.markdown blockquote {
+  margin: 6px 0;
+}
+
+.markdown blockquote {
+  padding-left: 10px;
+  border-left: 3px solid var(--color-border);
+  color: var(--color-fg-muted);
+}
+
+.markdown code {
+  font-family: ui-monospace, monospace;
+  font-size: 0.92em;
+}
+
+.markdown pre {
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.markdown hr {
+  border: 0;
+  border-top: 1px solid var(--color-border);
 }

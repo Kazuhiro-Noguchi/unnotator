@@ -358,7 +358,7 @@
   "extensions.install.permissions": "必要な権限",
   "extensions.install.permissionsAdded": "追加される権限",
   "extensions.install.permissionsNone": "確認が必要な権限はありません。",
-  "extensions.install.permissionsNotice": "[インストール] を押すと、これらの権限を許可します。許可は、導入のあとに、詳細で 1 つずつ外せます。",
+  "extensions.install.permissionsNotice": "[インストール] を押すと、これらの権限を許可します。",
   "extensions.install.confirm": "インストール",
   "extensions.install.cancel": "キャンセル",
   "extensions.install.close": "閉じる",

@@ -56,7 +56,9 @@ fn the_core_key_table_has_the_documented_names_types_and_defaults() {
             "ui.keybindings",
             "ui.recentProjects",
             // エクスプローラー（007）。
-            "ui.explorer"
+            "ui.explorer",
+            // 書き出し・取り込みの形式ごとの前回の設定値（012）。
+            "ui.porterOptions"
         ]
     );
     let (_dir, store, _) = opened_with_user(&[]);

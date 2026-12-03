@@ -112,7 +112,16 @@ pub const CORE_KEYS: &[CoreKey] = &[
         kind: ValueKind::Json,
         default_json: "{}",
     },
+    // 書き出し・取り込みの形式ごとの前回の設定値（012）。キーは `<拡張機能 ID>/<porter の id>`。
+    CoreKey {
+        name: "ui.porterOptions",
+        kind: ValueKind::Json,
+        default_json: "{}",
+    },
 ];
+
+/// `ui.porterOptions` に覚える porter の数の上限。
+const PORTER_OPTIONS_LIMIT: usize = 500;
 
 /// コアの項目の名前の領域。この領域の知らない名前は、打ち間違いとして拒む。
 const CORE_NAMESPACES: &[&str] = &["assets.", "core.", "ui."];
@@ -171,6 +180,9 @@ pub fn validate(key: &str, value: &Value) -> Result<(), String> {
             if size > JSON_VALUE_LIMIT {
                 return Err("大きすぎる（1 MiB まで）".to_owned());
             }
+            if key == "ui.porterOptions" {
+                validate_porter_options(value)?;
+            }
             Ok(())
         }
         ValueKind::StringMap => {
@@ -188,6 +200,20 @@ pub fn validate(key: &str, value: &Value) -> Result<(), String> {
             Ok(())
         }
     }
+}
+
+/// `ui.porterOptions`: porter のキー → 設定値のオブジェクト。porter は 500 件まで。
+fn validate_porter_options(value: &Value) -> Result<(), String> {
+    let map = value
+        .as_object()
+        .ok_or_else(|| "オブジェクトでなければならない".to_owned())?;
+    if map.len() > PORTER_OPTIONS_LIMIT {
+        return Err(format!("porter は {PORTER_OPTIONS_LIMIT} 件まで"));
+    }
+    if let Some(name) = map.iter().find(|(_, v)| !v.is_object()).map(|(k, _)| k) {
+        return Err(format!("{name} の値は、オブジェクトでなければならない"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -240,6 +266,31 @@ mod tests {
         assert!(validate("ui.explorer", &json!({"/p": ["a:b"]})).is_ok());
         let big = "x".repeat(1024 * 1024 + 1);
         assert!(validate("ui.explorer", &json!({ "/p": [big] })).is_err());
+    }
+
+    #[test]
+    fn ui_porter_options_defaults_to_empty_and_is_limited_in_size_and_porter_count() {
+        // 形式ごとの前回の設定値（012）。user 層だけ（`ui.` の項目は、プロジェクト層では使われない）。
+        assert!(core_key("ui.porterOptions").is_some());
+        assert_eq!(default_value("ui.porterOptions"), Some(json!({})));
+        let ok = json!({"com.example.a/coco": {"includeCrowd": true, "precision": 3}});
+        assert!(validate("ui.porterOptions", &ok).is_ok());
+
+        let porters = |n: usize| {
+            Value::Object(
+                (0..n)
+                    .map(|i| (format!("com.example.a/p{i}"), json!({"k": i})))
+                    .collect(),
+            )
+        };
+        assert!(validate("ui.porterOptions", &porters(500)).is_ok());
+        assert!(validate("ui.porterOptions", &porters(501)).is_err());
+
+        let big = "x".repeat(1024 * 1024 + 1);
+        assert!(validate("ui.porterOptions", &json!({"a/b": {"k": big}})).is_err());
+        // オブジェクトでなければ拒む。
+        assert!(validate("ui.porterOptions", &json!([])).is_err());
+        assert!(validate("ui.porterOptions", &json!({"a/b": 1})).is_err());
     }
 
     #[test]

@@ -32,6 +32,8 @@ use crate::recovery::journal::{
 };
 use crate::recovery::{corrupt_dir_for, journal_path, recovery_dir_for, working_path};
 use crate::settings::Settings;
+use crate::transfer::scope::{ResolvedScope, TransferScope, TypeCount, resolve_scope, type_counts};
+use crate::transfer::staging::{ImportStaging, STAGING_COMMAND_LIMIT, StagingState};
 use layout::ProjectLayout;
 use lock::ProjectLock;
 use save::{SaveJob, SaveOutcome};
@@ -90,6 +92,16 @@ pub enum OpenOutcome {
     RecoveryAvailable(PendingRecovery),
 }
 
+/// 編集の抑止。取り込みの作業場を持つ間、持ち主以外の編集・保存・開閉を `Busy` で拒む（研究 R2）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditLock {
+    /// 持ち主の拡張機能 ID。
+    pub owner: String,
+}
+
+/// `Busy` の理由コード（取り込み中）。
+pub const IMPORT_IN_PROGRESS: &str = "import_in_progress";
+
 type StateSubscriber = Box<dyn Fn(&SaveState) + Send>;
 
 /// 開いているプロジェクト。開いている間は `.unnotator/lock` を保持する。
@@ -121,6 +133,9 @@ pub struct ProjectStore {
     scanning: bool,
     settings: Settings,
     state_subscribers: Vec<StateSubscriber>,
+    /// 取り込みの作業場（メモリのみ。DB・journal には書かない）。あるあいだは編集を止める。
+    staging: Option<ImportStaging>,
+    edit_lock: Option<EditLock>,
 }
 
 impl std::fmt::Debug for ProjectStore {
@@ -409,6 +424,8 @@ impl ProjectStore {
             scanning: false,
             settings: Settings::new(None, Some((settings_path, true))),
             state_subscribers: Vec::new(),
+            staging: None,
+            edit_lock: None,
         };
         store.refresh_scan_options();
         Ok(store)
@@ -452,6 +469,112 @@ impl ProjectStore {
         label::usage(&self.conn, label_id)
     }
 
+    // ---- 取り込みの作業場（012。`transfer::staging`） ----
+
+    /// 編集の抑止。作業場があるあいだは、`Busy`（理由コード `import_in_progress`）。
+    pub fn edit_lock(&self) -> Option<&EditLock> {
+        self.edit_lock.as_ref()
+    }
+
+    fn ensure_unlocked(&self) -> Result<(), StoreError> {
+        match &self.edit_lock {
+            Some(_) => Err(StoreError::Busy {
+                reason: IMPORT_IN_PROGRESS.to_owned(),
+            }),
+            None => Ok(()),
+        }
+    }
+
+    /// 取り込みの作業場を作り、編集を止める。`owner` は拡張機能 ID（経路から決めたもの）。
+    /// すでに作業場がある・保存中のときは `Busy`。戻り値は作業場の ID。
+    pub fn begin_import(&mut self, owner: &str, label: &str) -> Result<String, StoreError> {
+        self.begin_import_with_limit(owner, label, STAGING_COMMAND_LIMIT)
+    }
+
+    /// `begin_import`。溜められるコマンド数の上限を指定する（試験用）。
+    pub fn begin_import_with_limit(
+        &mut self,
+        owner: &str,
+        label: &str,
+        limit: usize,
+    ) -> Result<String, StoreError> {
+        self.ensure_unlocked()?;
+        if self.saving {
+            return Err(StoreError::Busy {
+                reason: "saving".to_owned(),
+            });
+        }
+        let staging = ImportStaging::new(owner, label, limit);
+        let session = staging.session.clone();
+        self.staging = Some(staging);
+        self.edit_lock = Some(EditLock {
+            owner: owner.to_owned(),
+        });
+        Ok(session)
+    }
+
+    fn staging_mut(&mut self, stage: &str) -> Result<&mut ImportStaging, StoreError> {
+        self.staging
+            .as_mut()
+            .filter(|s| s.session == stage)
+            .ok_or_else(|| StoreError::NotFound(format!("取り込みの作業場がありません: {stage}")))
+    }
+
+    /// 作業場へコマンドを足す。合計の件数を返す。失敗した回の分は 1 件も入らない。
+    pub fn append_import(
+        &mut self,
+        stage: &str,
+        commands: Vec<Command>,
+    ) -> Result<usize, StoreError> {
+        self.staging_mut(stage)?.append(commands)
+    }
+
+    /// 溜めたコマンドを、1 つの `Transaction`（履歴 1 件）として確定する。
+    /// 成否によらず、作業場は捨て、編集の抑止を外す。失敗したら DB は変わらない。
+    pub fn commit_import(&mut self, stage: &str) -> Result<ChangeSet, StoreError> {
+        self.staging_mut(stage)?.state = StagingState::Committing;
+        let staging = self.staging.take();
+        let Some(mut staging) = staging else {
+            return Err(StoreError::NotFound(
+                "取り込みの作業場がありません".to_owned(),
+            ));
+        };
+        let result = if staging.commands.is_empty() {
+            Ok(ChangeSet::from_ops(self.seq, Origin::Apply, &[], &|_| None))
+        } else {
+            let command = Command::Transaction {
+                commands: std::mem::take(&mut staging.commands),
+            };
+            // 抑止は、確定のあいだも持ち主のもの。外すのは、結果が出てから。
+            self.apply_inner(command, Some((&staging.label, &staging.owner)))
+        };
+        staging.state = if result.is_ok() {
+            StagingState::Closed
+        } else {
+            StagingState::Aborted
+        };
+        self.edit_lock = None;
+        result
+    }
+
+    /// 作業場を捨て、編集の抑止を外す。DB には何も書いていない。冪等（別の作業場の ID は無視する）。
+    pub fn abort_import(&mut self, stage: &str) {
+        if self.staging.as_ref().is_some_and(|s| s.session == stage) {
+            self.staging = None;
+            self.edit_lock = None;
+        }
+    }
+
+    /// 書き出しの対象のアセット ID（読み取り専用。`missing` は除く）。
+    pub fn resolve_scope(&self, scope: &TransferScope) -> Result<ResolvedScope, StoreError> {
+        resolve_scope(&self.conn, scope)
+    }
+
+    /// 対象の範囲の、アノテーション種別ごとの件数（読み取り専用）。
+    pub fn type_counts(&self, scope: &TransferScope) -> Result<Vec<TypeCount>, StoreError> {
+        type_counts(&self.conn, scope)
+    }
+
     /// 直前の `apply_command`（`SyncAssets`）が飛ばした行の数。
     pub fn last_sync_skipped(&self) -> u32 {
         self.last_sync_skipped
@@ -475,7 +598,18 @@ impl ProjectStore {
 
     /// プロジェクトデータを変更する唯一の入口（憲章 III）。
     /// 全体が適用されるか、まったく適用されないかのどちらか。
+    /// 取り込みの作業場があるあいだは `Busy`（確定は `commit_import` の経路だけ）。
     pub fn apply_command(&mut self, command: Command) -> Result<ChangeSet, StoreError> {
+        self.ensure_unlocked()?;
+        self.apply_inner(command, None)
+    }
+
+    /// `apply_command` の本体。`meta` は変更履歴の `(label, source)` の上書き（取り込みの確定で使う）。
+    fn apply_inner(
+        &mut self,
+        command: Command,
+        meta: Option<(&str, &str)>,
+    ) -> Result<ChangeSet, StoreError> {
         let now = self.clock.now_ms();
         let tx = self.conn.unchecked_transaction()?;
         let ops = {
@@ -507,8 +641,11 @@ impl ProjectStore {
             return Ok(ChangeSet::from_ops(self.seq, Origin::Apply, &[], &|_| None));
         }
         let entry = EntryMeta {
-            label: command.name().to_owned(),
-            source: command.source().unwrap_or("user").to_owned(),
+            label: meta.map_or_else(|| command.name().to_owned(), |(l, _)| l.to_owned()),
+            source: meta.map_or_else(
+                || command.source().unwrap_or("user").to_owned(),
+                |(_, s)| s.to_owned(),
+            ),
             command_json: json_of(&command),
             // Undo に積まない操作は、元に戻す情報を持たない（working.db が正。research.md R12）
             inverse: if undoable { ops.clone() } else { Vec::new() },
@@ -518,6 +655,7 @@ impl ProjectStore {
 
     /// 直前の操作を元に戻す。戻す操作が無ければ `None`。
     pub fn undo(&mut self) -> Result<Option<ChangeSet>, StoreError> {
+        self.ensure_unlocked()?;
         let Some(entry) = self.undo.undo_top() else {
             return Ok(None);
         };
@@ -538,6 +676,7 @@ impl ProjectStore {
 
     /// 直前に戻した操作をやり直す。やり直す操作が無ければ `None`。
     pub fn redo(&mut self) -> Result<Option<ChangeSet>, StoreError> {
+        self.ensure_unlocked()?;
         let Some(entry) = self.undo.redo_top() else {
             return Ok(None);
         };
@@ -632,6 +771,7 @@ impl ProjectStore {
 
     /// 保存の準備。未保存の変更が無ければ `None`（何もせず成功）。保存中なら `already_saving`。
     pub fn begin_save(&mut self) -> Result<Option<SaveJob>, StoreError> {
+        self.ensure_unlocked()?;
         if self.saving {
             return Err(StoreError::AlreadySaving);
         }
@@ -703,6 +843,9 @@ impl ProjectStore {
     // 失敗したときに、`ProjectStore` を返すのが目的なので、`Err` が大きいのは意図どおり。
     #[allow(clippy::result_large_err)]
     pub fn close(mut self, action: Option<CloseAction>) -> Result<(), CloseFailed> {
+        if let Err(error) = self.ensure_unlocked() {
+            return Err(CloseFailed { store: self, error });
+        }
         if self.saving {
             return Err(CloseFailed {
                 store: self,
@@ -851,6 +994,8 @@ impl PendingRecovery {
             scanning: false,
             settings: Settings::new(None, Some((settings_path, true))),
             state_subscribers: Vec::new(),
+            staging: None,
+            edit_lock: None,
         };
         store.refresh_scan_options();
         Ok(store)

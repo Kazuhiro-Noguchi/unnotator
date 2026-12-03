@@ -61,6 +61,15 @@ pub enum StoreError {
     /// ロックを持っていない（読み取り専用）ので書き込めない。
     #[error("読み取り専用のため書き込めません")]
     ReadOnly,
+    /// 取り込みの作業場が編集を止めているなど、別の処理が進行中（理由コードを持つ。例: `import_in_progress`）。
+    #[error("別の処理が進行中です（{reason}）")]
+    Busy { reason: String },
+    /// 取り込みの作業場のコマンド数が上限を超えた。
+    #[error("取り込みのコマンドが多すぎます（上限 {limit} 件）")]
+    StagingLimit { limit: usize },
+    /// 1 回の `append` の大きさ・件数が上限を超えた。
+    #[error("大きすぎます: {0}")]
+    SizeLimit(String),
     /// テスト用の停止点で、保存を途中で打ち切った。
     #[error("保存を途中で打ち切りました（テスト用）")]
     Aborted,
@@ -91,6 +100,9 @@ impl StoreError {
             Self::InvalidSetting { .. } => "invalid_setting",
             Self::SettingsUnreadable { .. } => "settings_unreadable",
             Self::ReadOnly => "read_only",
+            Self::Busy { .. } => "busy",
+            Self::StagingLimit { .. } => "staging_limit",
+            Self::SizeLimit(_) => "size_limit",
             Self::Aborted => "aborted",
             Self::Io(_) => "io",
             Self::Sqlite(_) => "internal",
@@ -127,6 +139,14 @@ mod tests {
                 },
                 "label_in_use",
             ),
+            (
+                StoreError::Busy {
+                    reason: "import_in_progress".into(),
+                },
+                "busy",
+            ),
+            (StoreError::StagingLimit { limit: 1 }, "staging_limit"),
+            (StoreError::SizeLimit("x".into()), "size_limit"),
             (StoreError::AlreadyOpen, "already_open"),
             (StoreError::NotOpen, "not_open"),
             (StoreError::UnsavedChanges, "unsaved_changes"),

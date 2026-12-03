@@ -94,11 +94,14 @@ import { TrustDialog } from "./shell/trust/TrustDialog";
 import {
   askCloseDecision,
   dialogFolderPicker,
+  openBackstage,
   openSettingsPage,
   setAboutOpen,
+  setBackstageOpen,
   setPaletteOpen,
   setSettingsOpen,
 } from "./shell/ui-state";
+import { installTransferUi } from "./transfer-instance";
 
 // ---- 組み立て（モジュールの読み込み時に 1 回） ----
 // OS 標準のダイアログ。開けないとき（ブラウザでの開発）だけ、パス入力の簡易ダイアログに切り替える
@@ -186,6 +189,7 @@ provideCoreHandlers({
   openSettings: () => setSettingsOpen(true),
   openSettingsPage,
   openAbout: () => setAboutOpen(true),
+  openBackstage,
 });
 provideExplorerCommands(commandRegistry, notify);
 provideLabelCommands(commandRegistry, notify);
@@ -279,6 +283,14 @@ const extensionsView = registerExtensionsView({
   projectFolder: {
     get: () => trustStore.state().folder,
     subscribe: trustStore.subscribe,
+  },
+});
+// Backstage の「書き出し」タブ（形式の一覧・実行・ダイアログ）。
+installTransferUi({
+  port: extensionsPort,
+  openExtensions: () => {
+    setBackstageOpen(false);
+    layout.selectPrimarySidebarView("extensions");
   },
 });
 // ボトムパネルの「出力」「ジョブ」「問題」。

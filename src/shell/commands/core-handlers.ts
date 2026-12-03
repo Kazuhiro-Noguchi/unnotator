@@ -26,6 +26,8 @@ export interface CoreHandlerDeps {
   openAbout: () => void;
   /** 設定画面を開き、そのページ（例: `advanced`）を選ぶ。 */
   openSettingsPage: (page: string) => void;
+  /** Backstage を、指定のタブ（例: `export`）で開く。 */
+  openBackstage: (page: string) => void;
   /** ログレベルを変える（設定にも保存する）。 */
 }
 
@@ -43,6 +45,8 @@ export function provideCoreHandlers(deps: CoreHandlerDeps): Disposable {
   provide("core.project.openRecent", (args) =>
     typeof args === "string" ? actions.openRecent(args) : undefined,
   );
+  // 012: Backstage を書き出しのタブで開く（プロジェクトを開いていないときは、コマンドが無効）。
+  provide("core.project.export", () => deps.openBackstage("export"));
   provide("core.palette.open", () => deps.openPalette());
   provide("core.app.settings", () => deps.openSettings());
   provide("core.app.about", () => deps.openAbout());

@@ -1,5 +1,6 @@
 // コアが登録する Backstage のタブ（home・import・export）。
 
+import { registerExportPage } from "./index";
 import { GuidePage } from "./pages/GuidePage";
 import HomePage from "./pages/HomePage";
 import type { BackstageRegistry } from "./registry";
@@ -28,14 +29,5 @@ export function registerCoreBackstage(registry: BackstageRegistry): void {
     page: () => <GuidePage message="backstage.import.guide" />,
     source: SOURCE,
   });
-  registry.register({
-    id: "export",
-    title: { key: "backstage.export" },
-    icon: "$(output)",
-    order: 20,
-    when: "projectOpen",
-    reason: NEEDS_PROJECT,
-    page: () => <GuidePage message="backstage.export.guide" />,
-    source: SOURCE,
-  });
+  registerExportPage(registry, SOURCE);
 }

@@ -34,6 +34,7 @@ function setup() {
     openSettings: vi.fn(),
     openAbout: vi.fn(),
     openSettingsPage: vi.fn(),
+    openBackstage: vi.fn(),
   };
   const handle = provideCoreHandlers({
     commands,
@@ -49,6 +50,15 @@ describe("コアの処理の結びつけ", () => {
   it("存在するコマンドだけに結ぶ（未登録への provide で問題が出ない）", () => {
     const { problems } = setup();
     expect(problems).toEqual([]);
+  });
+
+  it("書き出しは、プロジェクトを開いているときだけ、Backstage を書き出しのタブで開く", async () => {
+    const { commands, ctx, ui } = setup();
+    expect((await commands.execute("core.project.export")).ok).toBe(false);
+    expect(ui.openBackstage).not.toHaveBeenCalled();
+    ctx.set("projectOpen", true);
+    expect((await commands.execute("core.project.export")).ok).toBe(true);
+    expect(ui.openBackstage).toHaveBeenCalledWith("export");
   });
 
   it("元に戻す・やり直しは、条件が整うと実行される", async () => {

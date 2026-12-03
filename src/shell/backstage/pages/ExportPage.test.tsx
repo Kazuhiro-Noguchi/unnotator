@@ -1,0 +1,390 @@
+// @vitest-environment happy-dom
+// 書き出しのタブの画面の試験（T023。contracts/ui-behavior.md の 2・5、FR-006・FR-007・FR-011・FR-012）。
+import { render } from "solid-js/web";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setLanguage } from "../../../i18n";
+import type { PorterEntry } from "../../transfer/porters";
+import type {
+  ExportRunRequest,
+  RunReport,
+  TransferRun,
+} from "../../transfer/runner";
+import ExportPage, { type ExportPageDeps } from "./ExportPage";
+
+const csv: PorterEntry = {
+  key: "com.example.a/csv",
+  kind: "export",
+  extId: "com.example.a",
+  extName: "Alpha",
+  title: "CSV",
+  fileExtensions: [".csv"],
+  output: "file",
+  includesRelations: false,
+  includesGroups: false,
+  optionsSchema: null,
+  usable: { ok: true },
+};
+const folder: PorterEntry = {
+  ...csv,
+  key: "com.example.b/dir",
+  extId: "com.example.b",
+  extName: "Beta",
+  title: "Folder",
+  fileExtensions: [],
+  output: "folder",
+};
+const importer: PorterEntry = {
+  ...csv,
+  key: "com.example.a/in",
+  kind: "import",
+  title: "Importer",
+};
+const blocked: PorterEntry = {
+  ...csv,
+  key: "com.example.c/x",
+  extId: "com.example.c",
+  extName: "Gamma",
+  title: "Blocked",
+  usable: { ok: false, reason: "fs.export is not granted" },
+};
+
+let dispose: (() => void) | undefined;
+beforeEach(() => setLanguage("ja"));
+afterEach(() => {
+  dispose?.();
+  dispose = undefined;
+  document.body.innerHTML = "";
+});
+
+const done: RunReport = {
+  outcome: "done",
+  count: 7,
+  skipped: [{ reason: "unsupported", count: 2 }],
+};
+
+function setup(
+  entries: PorterEntry[],
+  overrides: Partial<ExportPageDeps> = {},
+  report: RunReport | Promise<RunReport> = done,
+) {
+  let active = false;
+  let run: TransferRun | null = null;
+  const listeners = new Set<() => void>();
+  const startExport = vi.fn(async (_request: ExportRunRequest) => {
+    active = true;
+    for (const l of listeners) l();
+    const result = await report;
+    active = false;
+    for (const l of listeners) l();
+    return result;
+  });
+  const deps: ExportPageDeps = {
+    porters: { entries: () => entries, subscribe: () => () => {} },
+    runner: {
+      startExport,
+      current: () => run,
+      isActive: () => active,
+      subscribe: (l) => {
+        listeners.add(l);
+        return () => listeners.delete(l);
+      },
+    },
+    selectedAssetIds: () => [],
+    labels: () => [
+      { id: "l1", name: "Cat" },
+      { id: "l2", name: "Dog" },
+    ],
+    pickLocation: vi.fn(async () => "/out/result.csv"),
+    confirm: vi.fn(async () => true),
+    openExtensions: vi.fn(),
+    onReport: vi.fn(),
+    ...overrides,
+  };
+  dispose = render(() => <ExportPage deps={deps} />, document.body);
+  return {
+    deps,
+    startExport,
+    setRun(next: TransferRun | null) {
+      run = next;
+      for (const l of listeners) l();
+    },
+  };
+}
+
+const q = <T extends Element = HTMLElement>(selector: string) =>
+  document.querySelector<T>(selector);
+const all = <T extends Element = HTMLElement>(selector: string) => [
+  ...document.querySelectorAll<T>(selector),
+];
+const run = () => q<HTMLButtonElement>(".transfer-run");
+const location = () => q<HTMLInputElement>(".transfer-location");
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+function type(input: HTMLInputElement, value: string) {
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+describe("形式の一覧（FR-006・FR-007）", () => {
+  it("エクスポーターを、拡張機能名つきで出す。インポーターは出さない", () => {
+    setup([csv, folder, importer]);
+    const rows = all(".transfer-porter");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.textContent).toContain("CSV");
+    expect(rows[0]?.textContent).toContain("Alpha");
+    expect(rows[1]?.textContent).toContain("Beta");
+  });
+
+  it("使えない形式は押せず、理由を title に出す", () => {
+    setup([blocked, csv]);
+    const row = all(".transfer-porter")[0] as HTMLButtonElement;
+    expect(row.disabled).toBe(true);
+    expect(row.title).toContain("fs.export is not granted");
+  });
+
+  it("0 件のときは案内と、拡張機能への導線を出す", () => {
+    const t = setup([importer]);
+    expect(q(".transfer-empty")).not.toBeNull();
+    q<HTMLButtonElement>(".transfer-open-extensions")?.click();
+    expect(t.deps.openExtensions).toHaveBeenCalledTimes(1);
+    expect(run()).toBeNull();
+  });
+
+  it("拡張機能の文字は HTML として解釈しない", () => {
+    setup([
+      { ...csv, title: "<img src=x onerror=alert(1)>", extName: "<b>X</b>" },
+    ]);
+    expect(q(".transfer-porter img")).toBeNull();
+    expect(q(".transfer-porter b")).toBeNull();
+    expect(q(".transfer-porter")?.textContent).toContain("<img");
+  });
+});
+
+describe("共通の設定", () => {
+  it("形式を選ぶまでは出ない。選ぶと対象・ラベル・出力先が出る", () => {
+    setup([csv]);
+    expect(q(".transfer-common")).toBeNull();
+    all(".transfer-porter")[0]?.click();
+    expect(q(".transfer-common")).not.toBeNull();
+    expect(
+      all('input[name="transfer-assets"]').map(
+        (i) => (i as HTMLInputElement).value,
+      ),
+    ).toEqual(["all", "done", "selected"]);
+    expect(location()).not.toBeNull();
+  });
+
+  it("何も選んでいなければ「選択中」は無効。選んでいれば有効", () => {
+    setup([csv]);
+    all(".transfer-porter")[0]?.click();
+    const selected = q<HTMLInputElement>(
+      'input[name="transfer-assets"][value="selected"]',
+    );
+    expect(selected?.disabled).toBe(true);
+  });
+
+  it("選択中のアセットがあれば「選択中」を選べ、その ID を対象にする", async () => {
+    const t = setup([csv], { selectedAssetIds: () => ["s1", "s2"] });
+    all(".transfer-porter")[0]?.click();
+    const selected = q<HTMLInputElement>(
+      'input[name="transfer-assets"][value="selected"]',
+    );
+    expect(selected?.disabled).toBe(false);
+    selected?.click();
+    type(location() as HTMLInputElement, "/out/a.csv");
+    run()?.click();
+    await tick();
+    expect(t.startExport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: { assets: { selected: ["s1", "s2"] }, labelIds: null },
+      }),
+    );
+  });
+
+  it("ラベルは、すべて / 選んだもの。選んだものだけが対象になる", async () => {
+    const t = setup([csv]);
+    all(".transfer-porter")[0]?.click();
+    q<HTMLInputElement>(
+      'input[name="transfer-labels"][value="chosen"]',
+    )?.click();
+    all<HTMLInputElement>(".transfer-label-choice")[1]?.click();
+    type(location() as HTMLInputElement, "/out/a.csv");
+    run()?.click();
+    await tick();
+    expect(t.startExport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: { assets: "all", labelIds: ["l2"] },
+      }),
+    );
+  });
+
+  it("出力先は、参照ボタン（OS のダイアログ）でもパス入力でも入れられる。拡張子の候補を渡す", async () => {
+    const t = setup([csv]);
+    all(".transfer-porter")[0]?.click();
+    q<HTMLButtonElement>(".transfer-browse")?.click();
+    await tick();
+    expect(t.deps.pickLocation).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "file", extensions: [".csv"] }),
+    );
+    expect(location()?.value).toBe("/out/result.csv");
+  });
+
+  it("フォルダ形式は、フォルダを選ぶ", async () => {
+    const t = setup([folder]);
+    all(".transfer-porter")[0]?.click();
+    q<HTMLButtonElement>(".transfer-browse")?.click();
+    await tick();
+    expect(t.deps.pickLocation).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "folder" }),
+    );
+  });
+
+  it("ダイアログをキャンセルしても、入力済みの出力先は変わらない", async () => {
+    setup([csv], { pickLocation: vi.fn(async () => null) });
+    all(".transfer-porter")[0]?.click();
+    type(location() as HTMLInputElement, "/keep.csv");
+    q<HTMLButtonElement>(".transfer-browse")?.click();
+    await tick();
+    expect(location()?.value).toBe("/keep.csv");
+  });
+});
+
+describe("実行ボタン（FR-012）", () => {
+  it("出力先が空なら無効で、理由を title と近くの文に出す", () => {
+    setup([csv]);
+    all(".transfer-porter")[0]?.click();
+    expect(run()?.disabled).toBe(true);
+    expect(run()?.title).not.toBe("");
+    expect(q(".transfer-run-reason")?.textContent).not.toBe("");
+    type(location() as HTMLInputElement, "/out/a.csv");
+    expect(run()?.disabled).toBe(false);
+    expect(q(".transfer-run-reason")).toBeNull();
+  });
+
+  it("形式を選ぶまでは、実行ボタンは出ない", () => {
+    setup([csv]);
+    expect(run()).toBeNull();
+  });
+
+  it("押すと runner に、形式・対象・出力先・設定を渡す。空の設定は {}、上書きは未確認", async () => {
+    const t = setup([csv]);
+    all(".transfer-porter")[0]?.click();
+    type(location() as HTMLInputElement, "/out/a.csv");
+    run()?.click();
+    await tick();
+    expect(t.startExport).toHaveBeenCalledTimes(1);
+    expect(t.startExport).toHaveBeenCalledWith({
+      porter: {
+        key: csv.key,
+        extId: csv.extId,
+        title: "CSV",
+        output: "file",
+      },
+      scope: { assets: "all", labelIds: null },
+      location: "/out/a.csv",
+      options: {},
+      overwriteConfirmed: false,
+    });
+  });
+
+  it("実行中は別の実行を始められない（理由は、実行中のジョブがあること）", async () => {
+    let finish: (r: RunReport) => void = () => {};
+    const pending = new Promise<RunReport>((r) => {
+      finish = r;
+    });
+    const t = setup([csv], {}, pending);
+    all(".transfer-porter")[0]?.click();
+    type(location() as HTMLInputElement, "/out/a.csv");
+    run()?.click();
+    await tick();
+    expect(run()?.disabled).toBe(true);
+    expect(q(".transfer-run-reason")?.textContent).toMatch(/実行中/);
+    finish(done);
+    await tick();
+    expect(run()?.disabled).toBe(false);
+    expect(t.startExport).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("上書きの確認（FR-011）", () => {
+  const exists: RunReport = {
+    outcome: "failed",
+    count: 0,
+    skipped: [],
+    failure: { code: "exists", message: "exists" },
+  };
+
+  it("既存のものがあれば確認し、承諾すると上書きの確認済みで実行し直す", async () => {
+    const t = setup([csv]);
+    t.startExport.mockResolvedValueOnce(exists);
+    all(".transfer-porter")[0]?.click();
+    type(location() as HTMLInputElement, "/out/a.csv");
+    run()?.click();
+    await tick();
+    await tick();
+    expect(t.deps.confirm).toHaveBeenCalledTimes(1);
+    expect(t.startExport).toHaveBeenCalledTimes(2);
+    expect(t.startExport.mock.calls[1]?.[0]).toMatchObject({
+      overwriteConfirmed: true,
+    });
+    // 最初の「exists」は失敗として報告しない
+    expect(t.deps.onReport).toHaveBeenCalledTimes(1);
+    expect(t.deps.onReport).toHaveBeenCalledWith(
+      done,
+      expect.objectContaining({ kind: "export" }),
+    );
+  });
+
+  it("断ると、実行し直さず、失敗として報告もしない", async () => {
+    const t = setup([csv], { confirm: vi.fn(async () => false) });
+    t.startExport.mockResolvedValueOnce(exists);
+    all(".transfer-porter")[0]?.click();
+    type(location() as HTMLInputElement, "/out/a.csv");
+    run()?.click();
+    await tick();
+    await tick();
+    expect(t.startExport).toHaveBeenCalledTimes(1);
+    expect(t.deps.onReport).not.toHaveBeenCalled();
+  });
+});
+
+describe("結果の表示", () => {
+  it("完了すると、書き出した件数とスキップの理由ごとの件数を出す。報告も渡す", async () => {
+    const t = setup([csv]);
+    all(".transfer-porter")[0]?.click();
+    type(location() as HTMLInputElement, "/out/a.csv");
+    run()?.click();
+    await tick();
+    await tick();
+    const text = q(".transfer-result")?.textContent ?? "";
+    expect(text).toContain("7");
+    expect(text).toContain("unsupported");
+    expect(text).toContain("2");
+    expect(t.deps.onReport).toHaveBeenCalledWith(
+      done,
+      expect.objectContaining({ kind: "export", porterTitle: "CSV" }),
+    );
+  });
+
+  it("失敗すると、理由とプロジェクトが変わっていないことを出す", async () => {
+    setup(
+      [csv],
+      {},
+      {
+        outcome: "failed",
+        count: 0,
+        skipped: [],
+        failure: { code: "extension_failed", message: "<b>boom</b>" },
+      },
+    );
+    all(".transfer-porter")[0]?.click();
+    type(location() as HTMLInputElement, "/out/a.csv");
+    run()?.click();
+    await tick();
+    await tick();
+    const result = q(".transfer-result");
+    expect(result?.textContent).toContain("<b>boom</b>");
+    expect(result?.querySelector("b")).toBeNull();
+    expect(result?.className).toContain("failed");
+  });
+});

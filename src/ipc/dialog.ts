@@ -1,5 +1,5 @@
 // OS 標準のダイアログ（tauri-plugin-dialog）。Tauri との通信は、ここだけを通す。
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 
 /** フォルダを 1 つ選ぶ。キャンセルは null。 */
 export const openDirectoryDialog = (options: {
@@ -16,3 +16,9 @@ export const openPluginFileDialog = (options: {
   title: string;
   filters: { name: string; extensions: string[] }[];
 }): Promise<string | null> => open(options);
+
+/** 保存先のファイルを 1 つ選ぶ（書き出し）。キャンセルは null。 */
+export const saveFileDialog = (options: {
+  title: string;
+  filters: { name: string; extensions: string[] }[];
+}): Promise<string | null> => save(options);

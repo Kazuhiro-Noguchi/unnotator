@@ -30,6 +30,7 @@ import { createManifestIndex } from "./host-api/manifests";
 import { toLabel } from "./host-api/mappers";
 import { bindLoadingStatus } from "./loading-status";
 import { createExtensionHost, type ExtensionInfo } from "./service";
+import { createTransferHost } from "./transfer-host";
 
 function base(): string {
   // Windows の WebView2 は `http://unno.localhost/...`、それ以外は `unno://localhost/...`（Tauri の規則）。
@@ -163,6 +164,12 @@ export const hostApp = createHostApp({
 suggestionsPort.source = hostApp.suggestions;
 suggestionsPort.nameOf = displayName;
 
+/** 書き出し・取り込みの実装を、その拡張機能の裏の枠で呼ぶ（012）。実行の直前に、その拡張機能だけを起動する。 */
+export const transferHost = createTransferHost({
+  activate: (id, options) => extensionHost.manager.activate(id, options),
+  background: async (id) => extensionHost.frames.background(id)?.channel,
+});
+
 export const extensionHost = createExtensionHost({
   list,
   doc: document,
@@ -176,6 +183,12 @@ export const extensionHost = createExtensionHost({
   onFrameCreate: (frame) => hostApp.onFrameCreate(frame),
   onFrameRemove: (frame) => hostApp.onFrameRemove(frame),
   onLog: (id, value) => hostApp.onLog(id, value),
+  // 書き出し・取り込みの進捗の報告（`session` で実行へ結ぶ）。
+  onProgress: (_id, value) => {
+    const session = (value as { session?: unknown } | null)?.session;
+    if (typeof session === "string")
+      transferHost.deliverProgress(session, value);
+  },
   // 記録（ログ・失敗・拒否・警告）は `record` が問題ビューへ入れる。ここは通知だけ。
   record: reportExtensionProblem(reportProblem),
   // 計測などを、拡張機能の「出力」に出す（設定のログレベルより低い行は、出さない）。

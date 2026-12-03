@@ -2001,6 +2001,113 @@ fieldset.ribbon-group {
   text-decoration: underline;
 }
 
+/* 書き出し・取り込み（Backstage のタブ。012） */
+.transfer-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.transfer-porters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.transfer-porter {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  border: 1px solid var(--color-border);
+}
+
+.transfer-porter[aria-pressed="true"] {
+  background: var(--state-selected, var(--state-hover));
+  font-weight: 600;
+}
+
+.transfer-porter-ext {
+  color: var(--color-fg-muted);
+  font-size: 0.85em;
+  font-weight: 400;
+}
+
+.transfer-common {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.transfer-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.transfer-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.transfer-label-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  inline-size: 100%;
+}
+
+.transfer-location-row {
+  display: flex;
+  gap: 8px;
+}
+
+.transfer-location {
+  flex: 1;
+  min-width: 0;
+}
+
+.transfer-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.transfer-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.transfer-run-reason {
+  margin: 0;
+  color: var(--color-fg-muted);
+  font-size: 0.9em;
+}
+
+.transfer-result {
+  padding: 8px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+}
+
+.transfer-result.failed {
+  border-color: var(--color-error, var(--color-border));
+}
+
+.transfer-result p {
+  margin: 0 0 4px;
+}
+
+.transfer-porter:disabled {
+  color: var(--color-fg-disabled);
+  cursor: default;
+}
+
 /*
  * 押せないボタンは、必ずグレーアウトする（見た目から、押せるかどうかが分かるように）。
  * ボタンの種類（.primary・.icon-button・.danger など）ごとに、色や背景が決まっていても、押せないときは、この規則が勝つ

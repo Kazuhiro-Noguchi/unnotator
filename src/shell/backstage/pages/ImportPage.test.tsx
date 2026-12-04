@@ -149,8 +149,21 @@ describe("形式の一覧（FR-006）", () => {
     expect(settings).not.toBeNull();
     expect(list?.contains(settings as Node)).toBe(false);
     expect(settings?.querySelector(".transfer-location")).not.toBeNull();
-    expect(settings?.querySelector(".transfer-run")).not.toBeNull();
     expect(list?.querySelector(".transfer-location, .transfer-run")).toBeNull();
+  });
+
+  it("実行ボタンは、2 列の外の下の帯（フッター）の右端に、常に出る", () => {
+    setup([csv]);
+    const page = q(".transfer-page");
+    const footer = q(".transfer-footer");
+    expect(footer).not.toBeNull();
+    // ページの直下で、2 列の次（＝一番下）にある。
+    expect(footer?.parentElement).toBe(page);
+    expect(page?.lastElementChild).toBe(footer);
+    expect(footer?.previousElementSibling).toBe(q(".transfer-columns"));
+    // 実行ボタンは、フッターの中。設定の列・一覧の中ではない。
+    expect(footer?.querySelector(".transfer-run")).not.toBeNull();
+    expect(q(".transfer-settings")?.querySelector(".transfer-run")).toBeNull();
   });
 
   it("開いたとき、選べる最初の形式を自動で選ぶ（右が空にならない）", () => {

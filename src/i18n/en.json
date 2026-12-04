@@ -93,7 +93,6 @@
   "backstage.saveAs.description": "Save the open project to another location.",
   "backstage.import": "Import",
   "backstage.export": "Export",
-  "backstage.needsProject": "Open a project first.",
   "backstage.recent": "Recent projects",
   "settings.appearance": "Appearance",
   "settings.theme": "Theme",

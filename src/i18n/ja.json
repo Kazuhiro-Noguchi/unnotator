@@ -93,7 +93,6 @@
   "backstage.saveAs.description": "開いているプロジェクトを、別の場所へ保存します。",
   "backstage.import": "取り込み",
   "backstage.export": "書き出し",
-  "backstage.needsProject": "プロジェクトを開いてください。",
   "backstage.recent": "最近使ったプロジェクト",
   "settings.appearance": "外観",
   "settings.theme": "テーマ",

@@ -9,7 +9,7 @@
 //     icon: "$(paintcan)",                   // `$(name)` またはアイコンの相対パス
 //     order: 30,                             // 小さいものが先。コアは new=0・open=1・save=2・saveAs=3・import=10・export=20。同じ値は登録順
 //     when: "projectOpen",                   // 省略 = いつでも。偽のあいだは、押せない状態で出す（FR-004）
-//     reason: { key: "backstage.needsProject" }, // `when` が偽のときに、タブの近くへ出す理由（省略 = 「今は使えません。」）
+//     reason: { key: "<自分の文言のキー>" }, // `when` が偽のときに、タブの近くへ出す理由（省略 = 「今は使えません。」）
 //     page: () => <ThemesPage />,            // 選ばれたときに描く。実行ごとに作り直される
 //     source: "014-theme",                   // 登録した機能の名前。`unregister(source)` でまとめて外せる
 //   });

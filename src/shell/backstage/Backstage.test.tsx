@@ -28,7 +28,7 @@ const tabs = () => [
 ];
 
 describe("Backstage（部品）", () => {
-  it("タブが order 順に並び、プロジェクトが無いと import・export は押せない（理由つき）", () => {
+  it("タブが order 順に並び、プロジェクトが無いと、保存・名前をつけて保存・import・export は押せない（理由は出さない）", () => {
     mount();
     expect(tabs().map((b) => b.disabled)).toEqual([
       false,
@@ -39,9 +39,7 @@ describe("Backstage（部品）", () => {
       true,
     ]);
     expect(tabs()[1]?.getAttribute("aria-selected")).toBe("true");
-    expect(document.querySelector(".backstage-reason")?.textContent).toMatch(
-      /プロジェクト|project/,
-    );
+    expect(document.querySelector(".backstage-reason")).toBeNull();
   });
 
   it("プロジェクトを開くとタブが押せるようになり、押すと中身が切り替わる", () => {
@@ -153,10 +151,10 @@ describe("Backstage（US6。T070）", () => {
     expect(exp?.disabled).toBe(true);
     expect(imp?.title).toBe("");
     expect(exp?.title).toBe("");
-    // 理由の文を出すのは、保存・名前をつけて保存のタブだけ。
+    // どのタブも、理由の文は出さない（グレーアウトだけ）。
     expect(
       document.querySelectorAll(".backstage-tabs .backstage-reason"),
-    ).toHaveLength(2);
+    ).toHaveLength(0);
     imp?.click();
     expect(tabs()[1]?.getAttribute("aria-selected")).toBe("true");
   });
@@ -279,7 +277,7 @@ describe("Backstage のプロジェクトのタブ（新規・開く・保存・
     },
   );
 
-  it("保存・名前をつけて保存のボタンは、プロジェクトが無いと、理由つきで押せない", () => {
+  it("保存・名前をつけて保存のボタンは、プロジェクトが無いと押せない（理由は出さない）", () => {
     for (const page of ["save", "saveAs"]) {
       setBackstagePage(page);
       mount();
@@ -291,8 +289,9 @@ describe("Backstage のプロジェクトのタブ（新規・開く・保存・
       expect(
         document.querySelector<HTMLButtonElement>(".button")?.disabled,
       ).toBe(true);
-      expect(document.querySelector(".backstage-reason")?.textContent).toMatch(
-        /プロジェクトを開いてください/,
+      expect(document.querySelector(".backstage-reason")).toBeNull();
+      expect(document.querySelector<HTMLButtonElement>(".button")?.title).toBe(
+        "",
       );
       dispose();
       dispose = undefined;

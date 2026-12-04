@@ -6,7 +6,7 @@ import { fromContext, useLanguage, useT } from "../../solid";
 import { resolveTitle } from "../../title";
 import { setBackstageOpen } from "../../ui-state";
 
-/** コマンドを実行するボタン。押せないときは、理由を `title` と近くの文に出す。 */
+/** コマンドを実行するボタン。押せないときは、グレーアウトだけ（理由は出さない）。 */
 function CommandButton(props: { id: string }) {
   const t = useT();
   const language = useLanguage();
@@ -14,31 +14,18 @@ function CommandButton(props: { id: string }) {
   const spec = () => commands.get(props.id);
   const label = () =>
     spec() ? resolveTitle(spec()?.title ?? {}, language()) : props.id;
-  const reason = () => {
-    const current = state();
-    if (current.enabled) return undefined;
-    return current.reason === "condition"
-      ? t("backstage.needsProject")
-      : t("backstage.unavailable");
-  };
   return (
-    <>
-      <button
-        type="button"
-        class="button primary"
-        disabled={!state().enabled}
-        title={reason()}
-        onClick={() => {
-          setBackstageOpen(false);
-          void commands.execute(props.id);
-        }}
-      >
-        {label()}
-      </button>
-      <Show when={reason()}>
-        <p class="backstage-reason">{reason()}</p>
-      </Show>
-    </>
+    <button
+      type="button"
+      class="button primary"
+      disabled={!state().enabled}
+      onClick={() => {
+        setBackstageOpen(false);
+        void commands.execute(props.id);
+      }}
+    >
+      {label()}
+    </button>
   );
 }
 

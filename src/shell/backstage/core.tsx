@@ -36,7 +36,6 @@ export function registerCoreBackstage(registry: BackstageRegistry): void {
     icon: "$(save)",
     order: 2,
     when: "projectOpen",
-    reason: { key: "backstage.needsProject" },
     page: () => (
       <CommandPage
         id="core.project.save"
@@ -51,7 +50,6 @@ export function registerCoreBackstage(registry: BackstageRegistry): void {
     icon: "$(duplicate)",
     order: 3,
     when: "projectOpen",
-    reason: { key: "backstage.needsProject" },
     page: () => (
       <CommandPage
         id="core.project.saveAs"

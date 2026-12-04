@@ -190,6 +190,36 @@ describe("形式の一覧（FR-006）", () => {
     expect(q(".transfer-settings")?.textContent).toContain("Beta");
   });
 
+  it("一覧を絞り込める（タイトル・拡張機能名・拡張子。大文字小文字は区別しない）", () => {
+    setup([csv, folder]);
+    const filter = q<HTMLInputElement>(".transfer-filter");
+    expect(filter).not.toBeNull();
+    expect(q(".transfer-list")?.contains(filter as Node)).toBe(true);
+    const titles = () => all(".transfer-porter").map((r) => r.textContent);
+    expect(titles()).toEqual(["CSV", "Folder"]);
+    type(filter as HTMLInputElement, "fol");
+    expect(titles()).toEqual(["Folder"]);
+    type(filter as HTMLInputElement, "ALPHA");
+    expect(titles()).toEqual(["CSV"]);
+    type(filter as HTMLInputElement, ".csv");
+    expect(titles()).toEqual(["CSV"]);
+    type(filter as HTMLInputElement, "");
+    expect(titles()).toEqual(["CSV", "Folder"]);
+  });
+
+  it("絞り込みで 0 件になったら、一覧は空になり、該当なしを出す。選択と設定は変わらない", () => {
+    setup([csv, folder]);
+    const filter = q<HTMLInputElement>(".transfer-filter") as HTMLInputElement;
+    type(filter, "zzz");
+    expect(all(".transfer-porter")).toHaveLength(0);
+    expect(q(".transfer-filter-none")).not.toBeNull();
+    // 選んでいた形式（CSV）の設定は、右に出たまま。
+    expect(q(".transfer-settings")?.textContent).toContain("CSV");
+    type(filter, "");
+    expect(q(".transfer-filter-none")).toBeNull();
+    expect(isSelected(all(".transfer-porter")[0])).toBe(true);
+  });
+
   it("使えない形式はグレーアウトして押せない。理由の文言は出さない", () => {
     setup([blocked, csv]);
     const row = all(".transfer-porter")[0] as HTMLButtonElement;

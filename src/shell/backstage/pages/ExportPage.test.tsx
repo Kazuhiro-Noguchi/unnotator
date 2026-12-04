@@ -256,6 +256,50 @@ describe("形式の一覧（FR-006・FR-007）", () => {
     expect(titles()).toEqual([]);
   });
 
+  it("検索欄は、候補（予測）を出せる: 形式名・拡張機能名・ID・拡張子を重複なしで", () => {
+    setup([csv, folder]);
+    const filter = q<HTMLInputElement>(".transfer-filter");
+    const listId = filter?.getAttribute("list");
+    expect(listId).toBeTruthy();
+    const list = document.getElementById(listId as string);
+    expect(list?.tagName).toBe("DATALIST");
+    const values = Array.from(list?.querySelectorAll("option") ?? []).map(
+      (o) => o.value,
+    );
+    expect(values).toEqual(
+      expect.arrayContaining([
+        "CSV",
+        "Folder",
+        "Alpha",
+        "Beta",
+        "com.example.a",
+        csv.fileExtensions[0] as string,
+      ]),
+    );
+    expect(new Set(values).size).toBe(values.length);
+  });
+
+  it("詳細検索の各欄は、その項目の候補だけを出す", () => {
+    setup([csv, folder]);
+    q<HTMLButtonElement>(".transfer-advanced-toggle")?.click();
+    const [title, extension, fileExt] = all<HTMLInputElement>(
+      ".transfer-advanced input",
+    );
+    const optionsOf = (input: HTMLInputElement | undefined) =>
+      Array.from(
+        document
+          .getElementById(input?.getAttribute("list") ?? "")
+          ?.querySelectorAll("option") ?? [],
+      ).map((o) => o.value);
+    expect(optionsOf(title).sort()).toEqual(["CSV", "Folder"]);
+    expect(optionsOf(extension)).toEqual(
+      expect.arrayContaining(["Alpha", "Beta", "com.example.a"]),
+    );
+    expect(optionsOf(extension)).not.toContain("CSV");
+    expect(optionsOf(fileExt)).toContain(csv.fileExtensions[0] as string);
+    expect(optionsOf(fileExt)).not.toContain("Alpha");
+  });
+
   it("絞り込みで 0 件になったら、一覧は空になり、該当なしを出す。選択と設定は変わらない", () => {
     setup([csv, folder]);
     const filter = q<HTMLInputElement>(".transfer-filter") as HTMLInputElement;

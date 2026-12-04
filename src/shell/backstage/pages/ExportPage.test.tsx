@@ -201,6 +201,8 @@ describe("形式の一覧（FR-006・FR-007）", () => {
     // テーマの色（ダークでも読める）を使う入力欄と同じ見た目。
     expect(filter?.classList.contains("palette-input")).toBe(true);
     expect(q(".transfer-list")?.contains(filter as Node)).toBe(true);
+    // 何で探せるかを、入力欄の案内で示す
+    expect(filter?.placeholder).toBe("形式・拡張機能・拡張子で検索");
     const titles = () => all(".transfer-porter").map((r) => r.textContent);
     expect(titles()).toEqual(["CSV", "Folder"]);
     type(filter as HTMLInputElement, "fol");
@@ -209,6 +211,9 @@ describe("形式の一覧（FR-006・FR-007）", () => {
     expect(titles()).toEqual(["CSV"]);
     type(filter as HTMLInputElement, ".csv");
     expect(titles()).toEqual(["CSV"]);
+    // 拡張機能の ID でも探せる
+    type(filter as HTMLInputElement, "example.b");
+    expect(titles()).toEqual(["Folder"]);
     type(filter as HTMLInputElement, "");
     expect(titles()).toEqual(["CSV", "Folder"]);
   });

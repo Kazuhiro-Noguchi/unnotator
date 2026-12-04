@@ -8,9 +8,12 @@
 //     title: { key: "themes.title" },        // `Title`: 辞書のキー、または { ja, en }
 //     icon: "$(paintcan)",                   // `$(name)` またはアイコンの相対パス
 //     order: 30,                             // 小さいものが先。コアは new=0・open=1・save=2・saveAs=3・import=10・export=20。同じ値は登録順
+//                                            // 左の列に、実行項目もタブも、この順で並ぶ（右の列は「最近開いたプロジェクト」で固定）
 //     when: "projectOpen",                   // 省略 = いつでも。偽のあいだは、押せない状態で出す（FR-004）
-//     reason: { key: "<自分の文言のキー>" }, // `when` が偽のときに、タブの近くへ出す理由（省略 = 「今は使えません。」）
-//     page: () => <ThemesPage />,            // 選ばれたときに描く。実行ごとに作り直される
+//     reason: { key: "<自分の文言のキー>" }, // `when` が偽のときに、タブへ出す理由（省略 = 出さない。グレーアウトだけ）
+//     page: () => <ThemesPage />,            // 選ばれたときに描く。実行ごとに作り直される（`action` とは、どちらか一方だけ）
+//     // 「押すとコマンドを実行して Backstage を閉じる」項目にするなら、`page` の代わりに `action: "<コマンドの ID>"` を書く
+//     // （コアの new・open・save・saveAs がそれ。ページを持たない。無効のときはグレーアウトだけ）
 //     source: "014-theme",                   // 登録した機能の名前。`unregister(source)` でまとめて外せる
 //   });
 //   handle.dispose();                        // 1 つだけ外す（登録した本人のものだけ）
@@ -29,9 +32,12 @@ import type { JSX } from "solid-js";
 import type { Context, Disposable, ProblemSink, Title } from "../types";
 import { createWhen } from "../when/parse";
 
-/** タブ 1 つの宣言。使い方は、ファイルの先頭のコメントを見る。 */
+/**
+ * 左の列の項目 1 つの宣言。使い方は、ファイルの先頭のコメントを見る。
+ * `page`（選ぶとページを出すタブ）か `action`（押すとコマンドを実行する項目）の、どちらか一方を持つ。
+ */
 export interface BackstagePage {
-  /** 一意。コアは `new`・`open`・`save`・`saveAs`・`import`・`export`。 */
+  /** 一意。コアは `new`・`open`・`save`・`saveAs`（実行項目）・`import`・`export`（タブ）。 */
   id: string;
   title: Title;
   /** `$(name)` またはアイコンの相対パス。 */
@@ -42,7 +48,10 @@ export interface BackstagePage {
   when?: string;
   /** `when` が偽のときに、タブの近くへ出す理由。 */
   reason?: Title;
-  page: () => JSX.Element;
+  /** タブ。選ばれたときに、中央へ描く。 */
+  page?: () => JSX.Element;
+  /** 実行項目。押すと、このコマンドを実行して Backstage を閉じる。 */
+  action?: string;
   /** 登録した機能の名前（`unregister` で、まとめて解除する）。 */
   source: string;
 }
@@ -69,6 +78,11 @@ export function createBackstageRegistry(ctx: Context, report: ProblemSink) {
     register(page: BackstagePage): Disposable {
       if (pages.has(page.id)) {
         throw new Error(`backstage page "${page.id}" is already registered`);
+      }
+      if ((page.page === undefined) === (page.action === undefined)) {
+        throw new Error(
+          `backstage page "${page.id}" needs exactly one of "page" and "action"`,
+        );
       }
       pages.set(page.id, page);
       conditions.set(page.id, createWhen(page.when, ctx, report, page.source));

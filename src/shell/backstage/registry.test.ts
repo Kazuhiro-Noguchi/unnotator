@@ -102,7 +102,44 @@ describe("BackstageRegistry", () => {
   });
 });
 
+describe("実行項目（action）", () => {
+  it("action のタブは、page を持たず、コマンドの ID を持つ", () => {
+    const { registry } = setup();
+    const { page: _page, ...rest } = page("run");
+    registry.register({ ...rest, action: "core.project.new" });
+    expect(registry.get("run")?.action).toBe("core.project.new");
+    expect(registry.get("run")?.page).toBeUndefined();
+  });
+
+  it("page と action の両方、またはどちらも無い宣言は拒否する", () => {
+    const { registry } = setup();
+    expect(() => registry.register(page("both", { action: "x" }))).toThrow();
+    const { page: _page, ...none } = page("none");
+    expect(() => registry.register(none)).toThrow();
+    expect(registry.list()).toHaveLength(0);
+  });
+});
+
 describe("コアのタブ", () => {
+  it("new・open・save・saveAs は実行項目、import・export はページを持つ", () => {
+    const { registry } = setup();
+    registerCoreBackstage(registry);
+    expect(
+      Object.fromEntries(
+        registry
+          .list()
+          .map((e) => [e.page.id, e.page.action ?? typeof e.page.page]),
+      ),
+    ).toEqual({
+      new: "core.project.new",
+      open: "core.project.open",
+      save: "core.project.save",
+      saveAs: "core.project.saveAs",
+      import: "function",
+      export: "function",
+    });
+  });
+
   it("new・open・save・saveAs(0〜3)・import(10)・export(20) を、この並びで登録する", () => {
     const { registry } = setup();
     registerCoreBackstage(registry);

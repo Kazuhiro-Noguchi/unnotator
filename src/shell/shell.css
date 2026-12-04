@@ -756,7 +756,7 @@ fieldset.ribbon-group {
 
 .backstage {
   display: grid;
-  grid-template-columns: 220px 1fr;
+  grid-template-columns: 220px 1fr 240px;
   gap: 16px;
 }
 
@@ -781,26 +781,16 @@ fieldset.ribbon-group {
   min-width: 0;
 }
 
-.backstage-command,
-.backstage-open,
 .backstage-recent {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 
-.backstage-open {
-  gap: 12px;
-}
-
-.backstage-command .button,
-.backstage-open > .button {
-  align-self: flex-start;
-}
-
-.backstage-command .backstage-reason,
-.backstage-open .backstage-reason {
+.backstage-empty {
   margin: 0;
+  color: var(--color-fg-muted);
 }
 
 .backstage-entry {

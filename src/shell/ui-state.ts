@@ -15,11 +15,14 @@ export function openSettingsPage(page: string): void {
 }
 export const [aboutOpen, setAboutOpen] = createSignal(false);
 export const [backstageOpen, setBackstageOpen] = createSignal(false);
-/** Backstage で選んでいるタブの `id`（`BackstageRegistry` の `id`）。 */
-export const [backstagePage, setBackstagePage] = createSignal("open");
+/**
+ * Backstage で選んでいるタブの `id`（`BackstageRegistry` の `id`）。空 = 未選択
+ * （Backstage が、選べる最初のタブを出す。選べるタブが無ければ、空の状態を出す）。
+ */
+export const [backstagePage, setBackstagePage] = createSignal("");
 
-/** Backstage を、指定のタブで開く（開いていれば、そのタブへ移る）。 */
-export function openBackstage(page = "open"): void {
+/** Backstage を開く。`page` を渡すと、そのタブへ移る（省略 = 未選択。選べる最初のタブが出る）。 */
+export function openBackstage(page = ""): void {
   setBackstagePage(page);
   setBackstageOpen(true);
 }

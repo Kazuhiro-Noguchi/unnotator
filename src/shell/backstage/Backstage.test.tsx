@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLanguage } from "../../i18n";
 import { declareCoreCommands } from "../commands/core-commands";
 import { backstage, commands, ctx, setRecentProjects } from "../services";
-import { setBackstagePage } from "../ui-state";
+import { backstageOpen, setBackstageOpen, setBackstagePage } from "../ui-state";
 import Backstage from "./Backstage";
 import { provideExportPage, provideImportPage } from "./index";
 
@@ -14,7 +14,8 @@ afterEach(() => {
   dispose = undefined;
   document.body.innerHTML = "";
   ctx.set("projectOpen", false);
-  setBackstagePage("open");
+  setBackstagePage("");
+  setBackstageOpen(false);
 });
 
 function mount() {
@@ -26,30 +27,45 @@ function mount() {
 const tabs = () => [
   ...document.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
 ];
+const actions = () => [
+  ...document.querySelectorAll<HTMLButtonElement>(".backstage-action"),
+];
 
 describe("Backstage（部品）", () => {
-  it("タブが order 順に並び、プロジェクトが無いと、保存・名前をつけて保存・import・export は押せない（理由は出さない）", () => {
+  it("左の列は、実行項目（新規・開く・保存・名前をつけて保存）とタブ（取り込み・書き出し）。プロジェクトが無いと、保存・名前をつけて保存・取り込み・書き出しは押せない（理由は出さない）", () => {
     mount();
-    expect(tabs().map((b) => b.disabled)).toEqual([
+    expect(actions().map((b) => b.textContent?.trim())).toEqual([
+      "New",
+      "Open",
+      "Save",
+      "Save as",
+    ]);
+    expect(actions().map((b) => b.disabled)).toEqual([
       false,
       false,
-      true,
-      true,
       true,
       true,
     ]);
-    expect(tabs()[1]?.getAttribute("aria-selected")).toBe("true");
+    expect(tabs().map((b) => b.disabled)).toEqual([true, true]);
+    // 選べるタブが無いので、中央は空の状態。
+    expect(tabs().some((b) => b.getAttribute("aria-selected") === "true")).toBe(
+      false,
+    );
+    expect(document.querySelector(".backstage-empty")).not.toBeNull();
     expect(document.querySelector(".backstage-reason")).toBeNull();
   });
 
-  it("プロジェクトを開くとタブが押せるようになり、押すと中身が切り替わる", () => {
+  it("プロジェクトを開くと押せるようになる。未選択なら、選べる最初のタブ（取り込み）が選ばれ、押すと中身が切り替わる", () => {
     mount();
     ctx.set("projectOpen", true);
+    expect(actions().every((b) => !b.disabled)).toBe(true);
     expect(tabs().every((b) => !b.disabled)).toBe(true);
-    tabs()[4]?.click();
-    expect(tabs()[4]?.getAttribute("aria-selected")).toBe("true");
+    expect(tabs()[0]?.getAttribute("aria-selected")).toBe("true");
+    expect(document.querySelector(".backstage-empty")).toBeNull();
+    tabs()[1]?.click();
+    expect(tabs()[1]?.getAttribute("aria-selected")).toBe("true");
+    expect(tabs()[0]?.getAttribute("aria-selected")).toBe("false");
     expect(document.querySelector(".backstage-guide")).not.toBeNull();
-    expect(document.querySelector(".backstage-open")).toBeNull();
   });
 
   it("書き出しのタブは、渡された部品で ExportPage を出す（渡す前は案内だけ）", () => {
@@ -84,9 +100,11 @@ describe("Backstage（部品）", () => {
     }
   });
 
-  it("開いたタブが押せない状態なら、「開く」を出す", () => {
+  it("選んだタブが押せない状態なら、選べる最初のタブ（無ければ空の状態）を出す", () => {
     setBackstagePage("export");
     mount();
+    expect(document.querySelector(".backstage-empty")).not.toBeNull();
+    ctx.set("projectOpen", true);
     expect(tabs()[1]?.getAttribute("aria-selected")).toBe("true");
   });
 
@@ -146,7 +164,7 @@ describe("Backstage（US6。T070）", () => {
 
   it("プロジェクトが無いとき、取り込み・書き出しは、それぞれグレーアウトで押せない（理由は出さない。FR-004）", () => {
     mount();
-    const [, , , , imp, exp] = tabs();
+    const [imp, exp] = tabs();
     expect(imp?.disabled).toBe(true);
     expect(exp?.disabled).toBe(true);
     expect(imp?.title).toBe("");
@@ -156,7 +174,8 @@ describe("Backstage（US6。T070）", () => {
       document.querySelectorAll(".backstage-tabs .backstage-reason"),
     ).toHaveLength(0);
     imp?.click();
-    expect(tabs()[1]?.getAttribute("aria-selected")).toBe("true");
+    expect(imp?.getAttribute("aria-selected")).toBe("false");
+    expect(document.querySelector(".backstage-empty")).not.toBeNull();
   });
 
   it.each([["import"], ["export"]])(
@@ -187,24 +206,16 @@ describe("Backstage（US6。T070）", () => {
     try {
       mount();
       expect(tabs().map((b) => b.textContent?.trim())).toEqual([
-        "新規",
-        "開く",
-        "保存",
-        "名前をつけて保存",
         "取り込み",
         "テーマ",
         "書き出し",
       ]);
-      tabs()[5]?.click();
+      tabs()[1]?.click();
       expect(document.querySelector(".t-theme-body")).not.toBeNull();
     } finally {
       handle.dispose();
     }
     expect(tabs().map((b) => b.textContent?.trim())).toEqual([
-      "新規",
-      "開く",
-      "保存",
-      "名前をつけて保存",
       "取り込み",
       "書き出し",
     ]);
@@ -232,81 +243,60 @@ describe("Backstage（US6。T070）", () => {
   });
 });
 
-describe("Backstage のプロジェクトのタブ（新規・開く・保存・名前をつけて保存）", () => {
-  const provided: { dispose(): void }[] = [];
-  beforeEach(() => {
-    setLanguage("ja");
-    if (commands.get("core.project.new") === undefined) {
-      declareCoreCommands(commands);
-    }
-    // 実装の無いコマンドは「押せない」ので、ボタンが押せるように、空の処理を結ぶ。
-    for (const id of [
-      "core.project.new",
-      "core.project.open",
-      "core.project.save",
-      "core.project.saveAs",
-    ]) {
-      provided.push(commands.provide(id, () => {}));
-    }
-  });
+describe("Backstage の実行項目（新規・開く・保存・名前をつけて保存）と最近のプロジェクト", () => {
   afterEach(() => {
     setLanguage("en");
     vi.restoreAllMocks();
-    for (const handle of provided.splice(0)) handle.dispose();
+    setRecentProjects([]);
   });
-  const pageButton = () =>
-    document.querySelector<HTMLButtonElement>(".backstage-body .button");
+  beforeEach(() => setLanguage("ja"));
 
   it.each([
-    ["new", "core.project.new", "新規"],
-    ["save", "core.project.save", "保存"],
-    ["saveAs", "core.project.saveAs", "名前をつけて保存"],
+    [0, "core.project.new"],
+    [1, "core.project.open"],
+    [2, "core.project.save"],
+    [3, "core.project.saveAs"],
   ])(
-    "%s のページは、説明とボタンを出し、押すとコマンドを実行する",
-    (page, id) => {
+    "実行項目 %i は、押すとコマンドを実行して Backstage を閉じる（ページは持たない）",
+    (index, id) => {
       ctx.set("projectOpen", true);
-      setBackstagePage(page);
+      setBackstageOpen(true);
       const execute = vi
         .spyOn(commands, "execute")
         .mockResolvedValue({ ok: true, value: undefined });
-      const { onClose } = mount();
-      expect(document.querySelector(".backstage-description")).not.toBeNull();
-      pageButton()?.click();
+      mount();
+      actions()[index]?.click();
       expect(execute).toHaveBeenCalledWith(id);
-      expect(onClose).not.toHaveBeenCalled();
+      expect(backstageOpen()).toBe(false);
+      expect(
+        backstage.get(["new", "open", "save", "saveAs"][index] as string)?.page,
+      ).toBeUndefined();
     },
   );
 
-  it("保存・名前をつけて保存のボタンは、プロジェクトが無いと押せない（理由は出さない）", () => {
-    for (const page of ["save", "saveAs"]) {
-      setBackstagePage(page);
-      mount();
-      // タブが押せないので「開く」が出る。ページを直接描いて確かめる。
-      dispose?.();
-      document.body.innerHTML = "";
-      const entry = backstage.get(page);
-      dispose = render(() => entry?.page() ?? null, document.body);
-      expect(
-        document.querySelector<HTMLButtonElement>(".button")?.disabled,
-      ).toBe(true);
-      expect(document.querySelector(".backstage-reason")).toBeNull();
-      expect(document.querySelector<HTMLButtonElement>(".button")?.title).toBe(
-        "",
-      );
-      dispose();
-      dispose = undefined;
-      document.body.innerHTML = "";
-    }
-  });
-
-  it("「開く」のページは、開くボタンと最近のプロジェクトの一覧を出す", () => {
-    setRecentProjects(["/a/one", "/b/two"]);
+  it("保存・名前をつけて保存は、プロジェクトが無いと押せず、押しても実行しない。理由は出さない", () => {
     const execute = vi
       .spyOn(commands, "execute")
       .mockResolvedValue({ ok: true, value: undefined });
     mount();
-    pageButton()?.click();
-    expect(execute).toHaveBeenCalledWith("core.project.open");
+    for (const index of [2, 3]) {
+      expect(actions()[index]?.disabled).toBe(true);
+      expect(actions()[index]?.title).toBe("");
+      actions()[index]?.click();
+    }
+    expect(execute).not.toHaveBeenCalled();
+    expect(document.querySelector(".backstage-reason")).toBeNull();
+  });
+
+  it("右の列に、最近のプロジェクトを常に出す（どのタブでも）。押すと開いて閉じる", () => {
+    setRecentProjects(["/a/one", "/b/two"]);
+    ctx.set("projectOpen", true);
+    setBackstagePage("export");
+    setBackstageOpen(true);
+    const execute = vi
+      .spyOn(commands, "execute")
+      .mockResolvedValue({ ok: true, value: undefined });
+    mount();
     const recent = [
       ...document.querySelectorAll<HTMLButtonElement>(
         ".backstage-recent .backstage-entry",
@@ -315,12 +305,12 @@ describe("Backstage のプロジェクトのタブ（新規・開く・保存・
     expect(recent.map((b) => b.title)).toEqual(["/a/one", "/b/two"]);
     recent[1]?.click();
     expect(execute).toHaveBeenCalledWith("core.project.openRecent", "/b/two");
-    setRecentProjects([]);
+    expect(backstageOpen()).toBe(false);
   });
 
-  it("最近のプロジェクトが無いときは、その旨を出す", () => {
-    setRecentProjects([]);
+  it("最近のプロジェクトが無いときは、その旨を出す。左の列にも中央にも、最近の一覧は重複して出さない", () => {
     mount();
+    expect(document.querySelectorAll(".backstage-recent")).toHaveLength(1);
     expect(document.querySelector(".backstage-recent")?.textContent).toContain(
       "最近使ったプロジェクトはありません",
     );

@@ -59,6 +59,17 @@ describe("コアのリボンの定義", () => {
     expect(ours.filter((id) => !listed.includes(id))).toEqual(["home.schema"]);
   });
 
+  it("「プロジェクト」グループに、設定・インポート・エクスポートのボタンがある", () => {
+    const project = tabs
+      .flatMap((t) => t.groups)
+      .find((g) => g.id === "home.project");
+    expect(project?.controls).toEqual([
+      { kind: "largeButton", command: "core.project.settings" },
+      { kind: "smallButton", command: "core.project.import" },
+      { kind: "smallButton", command: "core.project.export" },
+    ]);
+  });
+
   it("リボンが指すコマンドは、すべてコアの一覧にある", () => {
     const known = new Set(CORE_COMMANDS.map((c) => c.id));
     for (const control of allControls(tabs)) {

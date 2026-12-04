@@ -98,9 +98,12 @@ export function coreRibbon(): RibbonTab[] {
         toggle("core.view.annotations.toggle", "annotationsVisible"),
         toggle("core.view.labelNames.toggle", "labelNamesVisible"),
       ]),
-      // プロジェクトの設定。新規・開く・最近・名前をつけて保存は、ファイルタブ（Backstage）にある。
+      // プロジェクトの設定と、インポート・エクスポート（押すと Backstage の取り込み・書き出しのタブが開く）。
+      // 新規・開く・最近・名前をつけて保存は、ファイルタブ（Backstage）にある。
       group("home.project", "プロジェクト", "Project", 90, [
         large("core.project.settings"),
+        small("core.project.import"),
+        small("core.project.export"),
       ]),
     ]),
   ];

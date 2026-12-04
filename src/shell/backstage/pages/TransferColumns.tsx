@@ -54,22 +54,25 @@ export default function TransferColumns(props: TransferColumnsProps) {
             value={filter()}
             onInput={(event) => setFilter(event.currentTarget.value)}
           />
-          <div role="listbox" aria-label={props.heading}>
+          <ul class="transfer-rows" aria-label={props.heading}>
             <For each={visible()}>
               {(entry) => (
-                <button
-                  type="button"
-                  class="backstage-entry transfer-porter"
-                  role="option"
-                  aria-selected={props.selected?.key === entry.key}
-                  disabled={!entry.usable.ok || props.disabled}
-                  onClick={() => props.onSelect(entry)}
-                >
-                  {entry.title}
-                </button>
+                <li class="transfer-row">
+                  <button
+                    type="button"
+                    class="transfer-porter"
+                    aria-current={
+                      props.selected?.key === entry.key ? "true" : undefined
+                    }
+                    disabled={!entry.usable.ok || props.disabled}
+                    onClick={() => props.onSelect(entry)}
+                  >
+                    {entry.title}
+                  </button>
+                </li>
               )}
             </For>
-          </div>
+          </ul>
           <Show when={visible().length === 0}>
             <p class="transfer-filter-none">{t("transfer.filter.none")}</p>
           </Show>

@@ -3,6 +3,7 @@
 pub mod app_log;
 pub mod asset_add_commands;
 pub mod asset_commands;
+pub mod asset_import_commands;
 pub mod commands;
 pub mod extension_commands;
 pub mod open_commands;

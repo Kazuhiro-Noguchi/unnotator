@@ -426,6 +426,13 @@ impl TransferState {
             .ok_or_else(not_open_session)
     }
 
+    /// 取り込みの入力セッションの持ち主（無ければ `None`）。
+    pub(crate) fn import_owner(&self, session: &str) -> Option<String> {
+        let slot = self.import_slot(session).ok()?;
+        let guard = slot.lock().ok()?;
+        guard.as_ref().map(|s| s.owner.clone())
+    }
+
     /// 取り込みの入力を開く。権限 `fs.import` を確かめる。`location` は、ファイル形式ならファイル、
     /// フォルダ形式ならフォルダ。戻り値は、セッション ID と、読める相対パスの一覧。
     pub fn import_open(
@@ -944,7 +951,7 @@ pub mod ipc {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use crate::extension_commands::{ExtensionRuntime, consent, refresh};
@@ -956,9 +963,9 @@ mod tests {
     use unnotator_core::serve::{BlobStore, PreviewCache};
     use unnotator_extensions::paths::AppPaths;
 
-    const EXT: &str = "com.example.porter";
+    pub(crate) const EXT: &str = "com.example.porter";
 
-    struct Temp(PathBuf);
+    pub(crate) struct Temp(pub(crate) PathBuf);
     impl Temp {
         fn new() -> Self {
             static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -993,15 +1000,15 @@ mod tests {
         }
     }
 
-    struct Env {
-        rt: ExtensionRuntime,
-        project: ProjectState,
-        transfer: TransferState,
-        _temp: Temp,
-        out: PathBuf,
+    pub(crate) struct Env {
+        pub(crate) rt: ExtensionRuntime,
+        pub(crate) project: ProjectState,
+        pub(crate) transfer: TransferState,
+        pub(crate) _temp: Temp,
+        pub(crate) out: PathBuf,
     }
 
-    fn env(permissions: &[&str], grant: bool) -> Env {
+    pub(crate) fn env(permissions: &[&str], grant: bool) -> Env {
         let temp = Temp::new();
         temp.install(permissions);
         let serve = ServeState::new(
@@ -1025,7 +1032,7 @@ mod tests {
         }
     }
 
-    fn open_proj(env: &Env) {
+    pub(crate) fn open_proj(env: &Env) {
         open_project(
             &env.project,
             &env._temp.0.join("project"),

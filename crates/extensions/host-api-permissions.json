@@ -5,6 +5,7 @@
     "project.write",
     "fs.export",
     "fs.import",
+    "assets.write",
     "python.spawn",
     "network"
   ],
@@ -72,8 +73,10 @@
     "python.readBlob": "python.spawn",
     "projectFiles.read": "project.read",
     "projectFiles.write": "project.write",
+    "export.readAsset": "project.read",
     "export.writeFile": "fs.export",
-    "import.readFile": "fs.import"
+    "import.readFile": "fs.import",
+    "import.writeAsset": "assets.write"
   },
   "workerMethods": {
     "host/getAsset": "project.read",

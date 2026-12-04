@@ -327,6 +327,7 @@
   "host.permission.project.write": "Edit project data",
   "host.permission.fs.export": "Write exported files",
   "host.permission.fs.import": "Read files to import",
+  "host.permission.assets.write": "Add asset files",
   "host.permission.python.spawn": "Run Python tasks",
   "host.permission.network": "Network access",
   "host.notice.untrusted": "Extension notice",

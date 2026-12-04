@@ -327,6 +327,7 @@
   "host.permission.project.write": "プロジェクトのデータの編集",
   "host.permission.fs.export": "ファイルの書き出し",
   "host.permission.fs.import": "ファイルの取り込み",
+  "host.permission.assets.write": "アセットの追加",
   "host.permission.python.spawn": "Python の処理の実行",
   "host.permission.network": "ネットワークへの通信",
   "host.notice.untrusted": "拡張機能の表示",

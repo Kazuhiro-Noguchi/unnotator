@@ -169,6 +169,11 @@ export function startFrame(deps: FrameDeps): () => void {
           writeFile: async (relPath: string, data: string | ArrayBuffer) => {
             await request("export.writeFile", [session, relPath, data]);
           },
+          readAsset: (assetId: string) =>
+            request("export.readAsset", [
+              session,
+              assetId,
+            ]) as Promise<ArrayBuffer>,
         };
       return {
         ...rest,
@@ -179,6 +184,9 @@ export function startFrame(deps: FrameDeps): () => void {
             "import.readFile",
             relPath === undefined ? [session] : [session, relPath],
           ) as Promise<ArrayBuffer>,
+        writeAsset: async (relPath: string, data: string | ArrayBuffer) => {
+          await request("import.writeAsset", [session, relPath, data]);
+        },
       };
     }
 

@@ -331,6 +331,8 @@ export interface ExportContext {
   progress(fraction: number, message?: string): void;
   /** ファイルを書く（destination 配下に限る） */
   writeFile(relPath: string, data: string | ArrayBuffer): Promise<void>;
+  /** 対象アセットの中身を読む（assetIds に含まれるものに限る。kind: "assets" のエクスポーター向け） */
+  readAsset(assetId: Id): Promise<ArrayBuffer>;
 }
 
 export interface ExportResult {
@@ -348,6 +350,8 @@ export interface ImportContext {
   signal: AbortSignal;
   progress(fraction: number, message?: string): void;
   readFile(relPath?: string): Promise<ArrayBuffer>;
+  /** ユーザーが選んだ取り込み先フォルダ配下にアセットファイルを追加する（kind: "assets" のインポーター向け。取り込み先は拡張機能からは選べず、relPath はデータとしてのみ扱いシェルには渡さない） */
+  writeAsset(relPath: string, data: string | ArrayBuffer): Promise<void>;
 }
 
 export interface ImportResult {

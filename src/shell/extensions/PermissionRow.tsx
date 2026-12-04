@@ -33,6 +33,7 @@ export function permissionIcon(
   if (permission === "project.write") return "$(info)";
   if (permission === "fs.export") return "$(export)";
   if (permission === "fs.import") return "$(import)";
+  if (permission === "assets.write") return "$(new)";
   return "$(extension)";
 }
 

@@ -82,6 +82,7 @@
 			"project.write",
 			"fs.export",
 			"fs.import",
+			"assets.write",
 			"python.spawn",
 			"network"
 		],
@@ -149,8 +150,10 @@
 			"python.readBlob": "python.spawn",
 			"projectFiles.read": "project.read",
 			"projectFiles.write": "project.write",
+			"export.readAsset": "project.read",
 			"export.writeFile": "fs.export",
-			"import.readFile": "fs.import"
+			"import.readFile": "fs.import",
+			"import.writeAsset": "assets.write"
 		},
 		workerMethods: {
 			"host/getAsset": "project.read",
@@ -557,13 +560,21 @@ body {
 							relPath,
 							data
 						]);
-					}
+					},
+					readAsset: (assetId) => request("export.readAsset", [session, assetId])
 				};
 				return {
 					...rest,
 					signal,
 					progress,
-					readFile: (relPath) => request("import.readFile", relPath === void 0 ? [session] : [session, relPath])
+					readFile: (relPath) => request("import.readFile", relPath === void 0 ? [session] : [session, relPath]),
+					writeAsset: async (relPath, data) => {
+						await request("import.writeAsset", [
+							session,
+							relPath,
+							data
+						]);
+					}
 				};
 			}
 			async function answer(id, m, a) {

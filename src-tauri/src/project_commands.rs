@@ -51,6 +51,8 @@ pub struct ProjectState {
     recovery_root: PathBuf,
     /// 走査の中断の指示（`asset_scan_cancel` が立てる）。
     scan_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// アセットの追加の中断の指示（`asset_add_cancel` が立てる）。
+    add_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// ユーザー設定のフォルダ（`<app_config_dir>`）。無ければユーザー設定は使えない。
     user_settings_dir: Option<PathBuf>,
     /// 見張りの世代。開く・閉じるたびに進み、古い世代の見張りのスレッドは止まる。
@@ -65,6 +67,7 @@ impl ProjectState {
             slot: Mutex::new(Slot::Empty),
             recovery_root,
             scan_cancel: std::sync::Arc::default(),
+            add_cancel: std::sync::Arc::default(),
             user_settings_dir: None,
             watch_generation: std::sync::Arc::default(),
             tree: crate::tree_commands::SharedTree::default(),
@@ -111,6 +114,10 @@ impl ProjectState {
 
     pub(crate) fn tree(&self) -> crate::tree_commands::SharedTree {
         self.tree.clone()
+    }
+
+    pub(crate) fn add_cancel(&self) -> &std::sync::atomic::AtomicBool {
+        &self.add_cancel
     }
 
     pub(crate) fn scan_cancel(&self) -> &std::sync::atomic::AtomicBool {

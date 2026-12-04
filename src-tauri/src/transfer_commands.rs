@@ -58,6 +58,7 @@ impl From<TransferError> for IpcError {
                 Self::reasoned("nothing_written", "nothing_written", &message)
             }
             TransferError::Io(_) | TransferError::Write(_) => Self::reasoned("io", "io", &message),
+            TransferError::Cancelled => Self::reasoned("cancelled", "cancelled", &message),
         }
     }
 }

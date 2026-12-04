@@ -1,6 +1,7 @@
 //! unnotator アプリ本体（Tauri）。
 
 pub mod app_log;
+pub mod asset_add_commands;
 pub mod asset_commands;
 pub mod commands;
 pub mod extension_commands;

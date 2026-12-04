@@ -53,6 +53,7 @@
           "project.write",
           "fs.export",
           "fs.import",
+          "assets.write",
           "python.spawn",
           "network"
         ]
@@ -386,8 +387,13 @@
         "annotationTypes": { "description": "対応する種別（省略時はすべて）。", "type": "array", "items": { "$ref": "#/$defs/ref" } },
         "includesRelations": { "type": "boolean", "default": false },
         "includesGroups": { "type": "boolean", "default": false },
+        "kind": { "description": "対象。annotations（既定）はアノテーション、assets はアセットの追加（ファイルを足す）。", "enum": ["annotations", "assets"], "default": "annotations" },
+        "mediaTypes": { "description": "kind が assets のときの対象の媒体種別（省略時はすべて）。", "type": "array", "items": { "$ref": "#/$defs/ref" } },
         "optionsSchema": { "$ref": "#/$defs/jsonSchema" }
-      }
+      },
+      "if": { "required": ["kind"], "properties": { "kind": { "const": "assets" } } },
+      "then": { "not": { "anyOf": [{ "required": ["annotationTypes"] }, { "required": ["includesRelations"] }, { "required": ["includesGroups"] }] } },
+      "else": { "not": { "required": ["mediaTypes"] } }
     },
     "settings": {
       "type": "object",

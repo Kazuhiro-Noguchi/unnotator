@@ -155,8 +155,18 @@ pub const REF_PLACES: &[RefPlace] = &[
         false,
     ),
     place(
+        "/contributes/exporters/*/mediaTypes/*",
+        ContributionKind::MediaType,
+        false,
+    ),
+    place(
         "/contributes/importers/*/annotationTypes/*",
         ContributionKind::AnnotationType,
+        false,
+    ),
+    place(
+        "/contributes/importers/*/mediaTypes/*",
+        ContributionKind::MediaType,
         false,
     ),
     place(

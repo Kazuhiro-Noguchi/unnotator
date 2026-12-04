@@ -147,6 +147,13 @@ pub enum PorterKind {
     Import,
 }
 
+/// porter の対象。`kind` を省略したものはアノテーション。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PorterTarget {
+    Annotations,
+    Assets,
+}
+
 /// マニフェストの `porter`（契約）の読み出し。契約の再定義ではなく、既定値を補った写し。
 #[derive(Debug, Clone, PartialEq)]
 pub struct PorterInfo {
@@ -157,7 +164,11 @@ pub struct PorterInfo {
     pub file_extensions: Vec<String>,
     /// `file` または `folder`（既定は `file`）。
     pub output: String,
+    /// `annotations`（既定）または `assets`（アセットの追加）。
+    pub target: PorterTarget,
     pub annotation_types: Option<Vec<String>>,
+    /// `target` が `Assets` のときの媒体種別（参照を解決した完全な名前。省略 = `None` = すべて）。
+    pub media_types: Option<Vec<String>>,
     pub includes_relations: bool,
     pub includes_groups: bool,
     pub options_schema: Option<Value>,
@@ -185,8 +196,16 @@ impl PorterInfo {
                 _ => "file",
             }
             .to_owned(),
+            target: match value.get("kind").and_then(Value::as_str) {
+                Some("assets") => PorterTarget::Assets,
+                _ => PorterTarget::Annotations,
+            },
             annotation_types: value
                 .get("annotationTypes")
+                .filter(|v| v.is_array())
+                .map(strings),
+            media_types: value
+                .get("mediaTypes")
                 .filter(|v| v.is_array())
                 .map(strings),
             includes_relations: flag("includesRelations"),

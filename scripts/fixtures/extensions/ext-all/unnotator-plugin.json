@@ -11,6 +11,7 @@
     "project.write",
     "fs.export",
     "fs.import",
+    "assets.write",
     "python.spawn",
     "network"
   ],

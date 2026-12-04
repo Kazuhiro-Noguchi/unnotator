@@ -43,6 +43,12 @@ pub enum PathReason {
     OutsideRoot,
     TooLong,
     FileFormNameMismatch,
+    /// 制御文字（NUL・改行・タブ・ESC・DEL など）。
+    ControlChar,
+    /// Windows で使えない文字（`< > " | ? *`）。どの OS でも拒否する。
+    InvalidChar,
+    /// プロジェクトの内部の名前（`.unnotator`）。
+    ReservedDir,
 }
 
 impl PathReason {
@@ -60,6 +66,9 @@ impl PathReason {
             Self::OutsideRoot => "outside_root",
             Self::TooLong => "too_long",
             Self::FileFormNameMismatch => "file_form_name_mismatch",
+            Self::ControlChar => "control_char",
+            Self::InvalidChar => "invalid_char",
+            Self::ReservedDir => "reserved_dir",
         }
     }
 }

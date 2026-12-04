@@ -57,7 +57,7 @@ fn escapes_and_special_paths_are_rejected_with_a_reason() {
         ("/abs/x.png", PathReason::Absolute),
         ("C:\\x.png", PathReason::DriveOrUnc),
         ("\\\\server\\share\\x.png", PathReason::DriveOrUnc),
-        ("a:stream", PathReason::StreamMarker),
+        ("a.png:stream", PathReason::StreamMarker),
         ("CON.png", PathReason::ReservedName),
         ("x.png.", PathReason::TrailingDotOrSpace),
         ("x.png ", PathReason::TrailingDotOrSpace),

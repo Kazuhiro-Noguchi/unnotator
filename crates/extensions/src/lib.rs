@@ -4,6 +4,7 @@
 //! ここは、導入されたものを検証し、名前空間つきの宣言にまとめ、依存の順番を決めるところまで。
 //! 媒体の種別は、拡張機能が宣言した文字列として扱い、解釈しない。
 
+pub mod asset_add;
 pub mod consent;
 pub mod error;
 pub mod gate;

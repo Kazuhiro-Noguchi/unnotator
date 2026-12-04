@@ -19,6 +19,7 @@ const csv = (extra: Partial<PorterDecl> = {}): PorterDecl => ({
   title: "CSV",
   file_extensions: [".csv"],
   output: "file",
+  target: "annotations",
   includes_relations: false,
   includes_groups: false,
   ...extra,
@@ -199,5 +200,49 @@ describe("porter の一覧", () => {
     const [all, box] = t.entries();
     expect(all?.annotationTypes).toBeUndefined();
     expect(box?.annotationTypes).toEqual(["rect"]);
+  });
+  it("target を持つ。アセットの porter は mediaTypes も持つ（省略 = すべて）", async () => {
+    const t = setup([
+      ext("a", [
+        csv({ kind: "import", id: "plain" }),
+        csv({
+          kind: "import",
+          id: "img",
+          target: "assets",
+          media_types: ["com.example.m/image"],
+        }),
+        csv({ kind: "import", id: "any", target: "assets" }),
+      ]),
+    ]);
+    await t.list.refresh();
+    const [plain, img, any] = t.entries();
+    expect(plain?.target).toBe("annotations");
+    expect(img?.target).toBe("assets");
+    expect(img?.mediaTypes).toEqual(["com.example.m/image"]);
+    expect(any?.target).toBe("assets");
+    expect(any?.mediaTypes).toBeUndefined();
+  });
+
+  it("アセットを追加する取り込みは、fs.import に加えて assets.write が要る（理由つき）", async () => {
+    const decl = csv({ kind: "import", id: "img", target: "assets" });
+    const without = setup([ext("a", [decl])], ["fs.import"]);
+    await without.list.refresh();
+    const entry = without.entries()[0];
+    expect(entry?.usable.ok).toBe(false);
+    if (entry && !entry.usable.ok) {
+      expect(entry.usable.reason).toContain("assets.write");
+    }
+    const withBoth = setup([ext("a", [decl])], ["fs.import", "assets.write"]);
+    await withBoth.list.refresh();
+    expect(withBoth.entries()[0]?.usable).toEqual({ ok: true });
+  });
+
+  it("アノテーションの取り込みは、assets.write が無くても使える", async () => {
+    const t = setup(
+      [ext("a", [csv({ kind: "import", id: "in" })])],
+      ["fs.import"],
+    );
+    await t.list.refresh();
+    expect(t.entries()[0]?.usable).toEqual({ ok: true });
   });
 });

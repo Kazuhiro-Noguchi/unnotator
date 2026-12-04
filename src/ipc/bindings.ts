@@ -1335,7 +1335,11 @@ export type PorterDto_Deserialize = {
 	file_extensions: string[],
 	/**  `file` / `folder` */
 	output: string,
+	/**  `annotations` / `assets`（アセットの追加） */
+	target: string,
 	annotation_types?: string[] | null,
+	/**  `target` が `assets` のときの媒体種別（完全な名前。無ければすべて）。 */
+	media_types?: string[] | null,
 	includes_relations: boolean,
 	includes_groups: boolean,
 	/**  設定フォームの JSON Schema（JSON のテキスト。`ProblemDto.detail` と同じ扱い。無ければ `None`）。 */
@@ -1351,7 +1355,11 @@ export type PorterDto_Serialize = {
 	file_extensions: string[],
 	/**  `file` / `folder` */
 	output: string,
+	/**  `annotations` / `assets`（アセットの追加） */
+	target: string,
 	annotation_types: string[] | null,
+	/**  `target` が `assets` のときの媒体種別（完全な名前。無ければすべて）。 */
+	media_types: string[] | null,
 	includes_relations: boolean,
 	includes_groups: boolean,
 	/**  設定フォームの JSON Schema（JSON のテキスト。`ProblemDto.detail` と同じ扱い。無ければ `None`）。 */

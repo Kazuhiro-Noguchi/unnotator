@@ -958,7 +958,11 @@ pub struct PorterDto {
     pub file_extensions: Vec<String>,
     /// `file` / `folder`
     pub output: String,
+    /// `annotations` / `assets`（アセットの追加）
+    pub target: String,
     pub annotation_types: Option<Vec<String>>,
+    /// `target` が `assets` のときの媒体種別（完全な名前。無ければすべて）。
+    pub media_types: Option<Vec<String>>,
     pub includes_relations: bool,
     pub includes_groups: bool,
     /// 設定フォームの JSON Schema（JSON のテキスト。`ProblemDto.detail` と同じ扱い。無ければ `None`）。
@@ -978,7 +982,13 @@ impl From<unnotator_extensions::registry::PorterInfo> for PorterDto {
             title: p.title,
             file_extensions: p.file_extensions,
             output: p.output,
+            target: match p.target {
+                unnotator_extensions::registry::PorterTarget::Annotations => "annotations",
+                unnotator_extensions::registry::PorterTarget::Assets => "assets",
+            }
+            .to_owned(),
             annotation_types: p.annotation_types,
+            media_types: p.media_types,
             includes_relations: p.includes_relations,
             includes_groups: p.includes_groups,
             options_schema: p.options_schema.map(|v| v.to_string()),

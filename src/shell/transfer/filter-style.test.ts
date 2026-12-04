@@ -31,4 +31,17 @@ describe("書き出し・取り込みの絞り込み欄と一覧の見た目", (
       /padding-inline-start:\s*\d+px/,
     );
   });
+
+  it("候補の一覧はテーマの色で、ホバーとキーの選択に色が付く", () => {
+    expect(rule(".transfer-suggest")).toMatch(
+      /background:\s*var\(--color-surface/,
+    );
+    expect(rule(".transfer-suggest")).toMatch(/position:\s*absolute/);
+    expect(css).toMatch(
+      /\.transfer-suggest-option:hover[^{]*\{[^}]*background:/,
+    );
+    expect(css).toMatch(
+      /\.transfer-suggest-option\[aria-selected="true"\][^{]*\{[^}]*background:/,
+    );
+  });
 });

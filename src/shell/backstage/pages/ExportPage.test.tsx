@@ -234,27 +234,64 @@ describe("形式の一覧（FR-006・FR-007）", () => {
     expect(all(".transfer-list input").length).toBe(1);
   });
 
-  it("検索欄は、候補（予測）を出せる: 形式名・拡張機能名・ID・拡張子を重複なしで", () => {
+  // 候補は、OS 標準の datalist ではなく自前の一覧（テーマの色・ホバーを付けるため）。
+  it("入力すると、自前の候補一覧が検索欄の下に出る（datalist は使わない）", () => {
     setup([csv, folder]);
-    const filter = q<HTMLInputElement>(".transfer-filter");
-    const listId = filter?.getAttribute("list");
-    expect(listId).toBeTruthy();
-    const list = document.getElementById(listId as string);
-    expect(list?.tagName).toBe("DATALIST");
-    const values = Array.from(list?.querySelectorAll("option") ?? []).map(
-      (o) => o.value,
+    const filter = q<HTMLInputElement>(".transfer-filter") as HTMLInputElement;
+    expect(filter.getAttribute("list")).toBeNull();
+    expect(document.querySelector("datalist")).toBeNull();
+    expect(q(".transfer-suggest")).toBeNull();
+    type(filter, "a");
+    const box = q(".transfer-suggest");
+    expect(box).not.toBeNull();
+    expect(box?.getAttribute("role")).toBe("listbox");
+    expect(q(".transfer-search")?.contains(box as Node)).toBe(true);
+    const values = all(".transfer-suggest [role=option]").map(
+      (o) => o.textContent,
     );
-    expect(values).toEqual(
-      expect.arrayContaining([
-        "CSV",
-        "Folder",
-        "Alpha",
-        "Beta",
-        "com.example.a",
-        csv.fileExtensions[0] as string,
-      ]),
-    );
+    // 形式名・拡張機能名・ID・拡張子のうち、入力を含むものを、重複なしで
+    expect(values).toContain("Alpha");
+    expect(values).toContain("com.example.a");
+    expect(values).not.toContain("Beta");
     expect(new Set(values).size).toBe(values.length);
+  });
+
+  it("候補を押すと、検索欄に入って絞り込まれ、一覧は閉じる", () => {
+    setup([csv, folder]);
+    const filter = q<HTMLInputElement>(".transfer-filter") as HTMLInputElement;
+    type(filter, "be");
+    const option = all(".transfer-suggest [role=option]").find(
+      (o) => o.textContent === "Beta",
+    );
+    expect(option).toBeDefined();
+    option?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    option?.click();
+    expect(filter.value).toBe("Beta");
+    expect(all(".transfer-porter").map((r) => r.textContent)).toEqual([
+      "Folder",
+    ]);
+    expect(q(".transfer-suggest")).toBeNull();
+  });
+
+  it("キー操作: ↓↑で候補を動かし、Enter で決め、Escape で閉じる", () => {
+    setup([csv, folder]);
+    const filter = q<HTMLInputElement>(".transfer-filter") as HTMLInputElement;
+    const key = (k: string) =>
+      filter.dispatchEvent(
+        new KeyboardEvent("keydown", { key: k, bubbles: true }),
+      );
+    type(filter, "a");
+    key("ArrowDown");
+    const active = q("[role=option][aria-selected=true]");
+    expect(active).not.toBeNull();
+    const text = active?.textContent;
+    key("Enter");
+    expect(filter.value).toBe(text);
+    expect(q(".transfer-suggest")).toBeNull();
+    type(filter, "a");
+    expect(q(".transfer-suggest")).not.toBeNull();
+    key("Escape");
+    expect(q(".transfer-suggest")).toBeNull();
   });
 
   it("絞り込みで 0 件になったら、一覧は空になり、該当なしを出す。選択と設定は変わらない", () => {

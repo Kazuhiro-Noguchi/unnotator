@@ -46,9 +46,9 @@ export function provideCoreHandlers(deps: CoreHandlerDeps): Disposable {
     typeof args === "string" ? actions.openRecent(args) : undefined,
   );
   // 012: 書き出し・取り込みのダイアログを開く（プロジェクトを開いていないときは、コマンドが無効）。
-  provide("core.project.export", () => deps.openTransfer("export"));
+  provide("core.annotations.export", () => deps.openTransfer("export"));
   // 取り込みも同じ（取り込み中は、`transferRunning` で無効）。
-  provide("core.project.import", () => deps.openTransfer("import"));
+  provide("core.annotations.import", () => deps.openTransfer("import"));
   provide("core.palette.open", () => deps.openPalette());
   provide("core.app.settings", () => deps.openSettings());
   provide("core.app.about", () => deps.openAbout());

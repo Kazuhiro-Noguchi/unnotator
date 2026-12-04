@@ -48,7 +48,7 @@ export const BLOCKED_WHILE_TRANSFERRING: ReadonlySet<string> = new Set([
   "core.project.open",
   "core.project.new",
   "core.project.openRecent",
-  "core.project.import",
+  "core.annotations.import",
   "core.project.schema",
   "core.project.settings",
   "core.edit.delete",
@@ -108,11 +108,11 @@ export const CORE_COMMANDS: readonly CoreCommandDef[] = [
     icon: "$(duplicate)",
     enablement: "projectOpen",
   }),
-  def("core.project.import", "インポート", "Import", {
+  def("core.annotations.import", "アノテーションのインポート", "Import annotations", {
     icon: "$(install)",
     enablement: "projectOpen",
   }),
-  def("core.project.export", "エクスポート", "Export", {
+  def("core.annotations.export", "アノテーションのエクスポート", "Export annotations", {
     icon: "$(output)",
     enablement: "projectOpen",
   }),

@@ -16,10 +16,10 @@ export function openSettingsPage(page: string): void {
 export const [aboutOpen, setAboutOpen] = createSignal(false);
 export const [backstageOpen, setBackstageOpen] = createSignal(false);
 /** Backstage で選んでいるタブの `id`（`BackstageRegistry` の `id`）。 */
-export const [backstagePage, setBackstagePage] = createSignal("home");
+export const [backstagePage, setBackstagePage] = createSignal("open");
 
 /** Backstage を、指定のタブで開く（開いていれば、そのタブへ移る）。 */
-export function openBackstage(page = "home"): void {
+export function openBackstage(page = "open"): void {
   setBackstagePage(page);
   setBackstageOpen(true);
 }

@@ -781,17 +781,26 @@ fieldset.ribbon-group {
   min-width: 0;
 }
 
-.backstage-home {
-  display: grid;
-  grid-template-columns: 220px 1fr;
-  gap: 16px;
-}
-
-.backstage-list,
+.backstage-command,
+.backstage-open,
 .backstage-recent {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.backstage-open {
+  gap: 12px;
+}
+
+.backstage-command .button,
+.backstage-open > .button {
+  align-self: flex-start;
+}
+
+.backstage-command .backstage-reason,
+.backstage-open .backstage-reason {
+  margin: 0;
 }
 
 .backstage-entry {

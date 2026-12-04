@@ -4,10 +4,10 @@
 // シェルの TS コードから、`services.ts` の `backstage`（この登録簿の実体）に `register` を呼ぶ。コアの変更は要らない。
 //
 //   const handle = backstage.register({
-//     id: "themes",                          // 一意。コアの `home`・`import`・`export` と重ねない（重なると例外）
+//     id: "themes",                          // 一意。コアの `new`・`open`・`save`・`saveAs`・`import`・`export` と重ねない（重なると例外）
 //     title: { key: "themes.title" },        // `Title`: 辞書のキー、または { ja, en }
 //     icon: "$(paintcan)",                   // `$(name)` またはアイコンの相対パス
-//     order: 30,                             // 小さいものが先。コアは home=0・import=10・export=20。同じ値は登録順
+//     order: 30,                             // 小さいものが先。コアは new=0・open=1・save=2・saveAs=3・import=10・export=20。同じ値は登録順
 //     when: "projectOpen",                   // 省略 = いつでも。偽のあいだは、押せない状態で出す（FR-004）
 //     reason: { key: "backstage.needsProject" }, // `when` が偽のときに、タブの近くへ出す理由（省略 = 「今は使えません。」）
 //     page: () => <ThemesPage />,            // 選ばれたときに描く。実行ごとに作り直される
@@ -31,7 +31,7 @@ import { createWhen } from "../when/parse";
 
 /** タブ 1 つの宣言。使い方は、ファイルの先頭のコメントを見る。 */
 export interface BackstagePage {
-  /** 一意。コアは `home`・`import`・`export`。 */
+  /** 一意。コアは `new`・`open`・`save`・`saveAs`・`import`・`export`。 */
   id: string;
   title: Title;
   /** `$(name)` またはアイコンの相対パス。 */

@@ -103,31 +103,48 @@ describe("BackstageRegistry", () => {
 });
 
 describe("コアのタブ", () => {
-  it("home(0)・import(10)・export(20) を、この並びで登録する", () => {
+  it("new・open・save・saveAs(0〜3)・import(10)・export(20) を、この並びで登録する", () => {
     const { registry } = setup();
     registerCoreBackstage(registry);
     expect(registry.list().map((e) => [e.page.id, e.page.order])).toEqual([
-      ["home", 0],
+      ["new", 0],
+      ["open", 1],
+      ["save", 2],
+      ["saveAs", 3],
       ["import", 10],
       ["export", 20],
     ]);
   });
 
-  it("import・export は、プロジェクトを開いているときだけ有効。home はいつでも", () => {
+  it("import・export は、プロジェクトを開いているときだけ有効。new・open はいつでも、save・saveAs・import・export は、プロジェクトを開いているときだけ", () => {
     const { registry, ctx } = setup();
     registerCoreBackstage(registry);
     const enabled = () =>
       Object.fromEntries(registry.list().map((e) => [e.page.id, e.enabled]));
-    expect(enabled()).toEqual({ home: true, import: false, export: false });
+    expect(enabled()).toEqual({
+      new: true,
+      open: true,
+      save: false,
+      saveAs: false,
+      import: false,
+      export: false,
+    });
     ctx.set("projectOpen", true);
-    expect(enabled()).toEqual({ home: true, import: true, export: true });
+    expect(enabled()).toEqual({
+      new: true,
+      open: true,
+      save: true,
+      saveAs: true,
+      import: true,
+      export: true,
+    });
   });
 
   it("2 回呼んでも重複しない", () => {
     const { registry } = setup();
     registerCoreBackstage(registry);
     registerCoreBackstage(registry);
-    expect(registry.list()).toHaveLength(3);
+    expect(registry.list()).toHaveLength(6);
   });
 
   it("コアのタブの後ろへ、別のタブを足せる", () => {
@@ -135,7 +152,10 @@ describe("コアのタブ", () => {
     registerCoreBackstage(registry);
     registry.register(page("theme", { order: 30 }));
     expect(registry.list().map((e) => e.page.id)).toEqual([
-      "home",
+      "new",
+      "open",
+      "save",
+      "saveAs",
       "import",
       "export",
       "theme",

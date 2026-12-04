@@ -44,7 +44,10 @@ export default function Backstage(props: { onClose: () => void }) {
     const list = entries();
     const selected = list.find((e) => e.page.id === backstagePage());
     if (selected?.enabled) return selected;
-    return list.find((e) => e.enabled);
+    return (
+      list.find((e) => e.page.id === "open" && e.enabled) ??
+      list.find((e) => e.enabled)
+    );
   });
   return (
     <Dialog title={t("backstage.title")} onClose={props.onClose} wide>
@@ -56,10 +59,11 @@ export default function Backstage(props: { onClose: () => void }) {
         >
           <For each={entries()}>
             {(entry) => {
+              // 理由は、タブが理由を宣言しているときだけ出す（取り込み・書き出しは、グレーアウトだけ）。
               const reason = () =>
                 entry.page.reason
                   ? resolveTitle(entry.page.reason, language())
-                  : t("backstage.unavailable");
+                  : undefined;
               return (
                 <>
                   <button
@@ -74,7 +78,7 @@ export default function Backstage(props: { onClose: () => void }) {
                     <Icon name={entry.page.icon} size={18} />
                     <span>{resolveTitle(entry.page.title, language())}</span>
                   </button>
-                  <Show when={!entry.enabled}>
+                  <Show when={!entry.enabled && reason()}>
                     <p class="backstage-reason">{reason()}</p>
                   </Show>
                 </>

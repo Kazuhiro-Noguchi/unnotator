@@ -35,7 +35,6 @@ export function registerImportPage(
     icon: "$(install)",
     order: 10,
     when: "projectOpen",
-    reason: { key: "backstage.needsProject" },
     page: () => {
       const deps = importDeps();
       return deps === null
@@ -57,7 +56,6 @@ export function registerExportPage(
     icon: "$(output)",
     order: 20,
     when: "projectOpen",
-    reason: { key: "backstage.needsProject" },
     page: () => {
       const deps = exportDeps();
       return deps === null

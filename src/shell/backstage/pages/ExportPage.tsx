@@ -253,6 +253,24 @@ export default function ExportPage(props: { deps: ExportPageDeps }) {
           selected={selected()}
           disabled={active()}
           runner={deps.runner}
+          footer={
+            <Show when={selected()}>
+              <div class="transfer-actions">
+                <button
+                  type="button"
+                  class="button primary transfer-run"
+                  disabled={problem() !== null}
+                  title={reasonText()}
+                  onClick={() => void execute()}
+                >
+                  {t("transfer.export.run")}
+                </button>
+                <Show when={problem()}>
+                  {(key) => <p class="transfer-run-reason">{t(key())}</p>}
+                </Show>
+              </div>
+            </Show>
+          }
           onSelect={(entry) => {
             setSelectedKey(entry.key);
             setResult(null);
@@ -306,20 +324,6 @@ export default function ExportPage(props: { deps: ExportPageDeps }) {
                     </ul>
                   </div>
                 </Show>
-                <div class="transfer-actions">
-                  <button
-                    type="button"
-                    class="button primary transfer-run"
-                    disabled={problem() !== null}
-                    title={reasonText()}
-                    onClick={() => void execute()}
-                  >
-                    {t("transfer.export.run")}
-                  </button>
-                  <Show when={problem()}>
-                    {(key) => <p class="transfer-run-reason">{t(key())}</p>}
-                  </Show>
-                </div>
               </>
             )}
           </Show>

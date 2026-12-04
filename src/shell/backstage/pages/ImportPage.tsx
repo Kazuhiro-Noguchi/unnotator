@@ -156,6 +156,24 @@ export default function ImportPage(props: { deps: ImportPageDeps }) {
           selected={selected()}
           disabled={active()}
           runner={deps.runner}
+          footer={
+            <Show when={selected()}>
+              <div class="transfer-actions">
+                <button
+                  type="button"
+                  class="button primary transfer-run"
+                  disabled={problem() !== null}
+                  title={reasonText()}
+                  onClick={() => void execute()}
+                >
+                  {t("transfer.import.run")}
+                </button>
+                <Show when={problem()}>
+                  {(key) => <p class="transfer-run-reason">{t(key())}</p>}
+                </Show>
+              </div>
+            </Show>
+          }
           onSelect={(entry) => {
             setSelectedKey(entry.key);
             setLocation("");
@@ -216,20 +234,6 @@ export default function ImportPage(props: { deps: ImportPageDeps }) {
                     disabled={active()}
                   />
                 </Show>
-                <div class="transfer-actions">
-                  <button
-                    type="button"
-                    class="button primary transfer-run"
-                    disabled={problem() !== null}
-                    title={reasonText()}
-                    onClick={() => void execute()}
-                  >
-                    {t("transfer.import.run")}
-                  </button>
-                  <Show when={problem()}>
-                    {(key) => <p class="transfer-run-reason">{t(key())}</p>}
-                  </Show>
-                </div>
               </>
             )}
           </Show>

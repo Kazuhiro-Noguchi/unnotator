@@ -13,6 +13,8 @@ export interface TransferColumnsProps {
   disabled: boolean;
   onSelect(entry: PorterEntry): void;
   runner: RunViewProps["runner"];
+  /** 2 列の外の下の帯（右端）。実行ボタンなど、常に見えていてほしいもの。 */
+  footer?: JSX.Element;
   children: JSX.Element;
 }
 
@@ -25,39 +27,44 @@ export function firstUsable(
 
 export default function TransferColumns(props: TransferColumnsProps) {
   return (
-    <div class="transfer-columns">
-      <div class="transfer-list">
-        <h3>{props.heading}</h3>
-        <div role="listbox" aria-label={props.heading}>
-          <For each={props.entries}>
-            {(entry) => (
-              <button
-                type="button"
-                class="backstage-entry transfer-porter"
-                role="option"
-                aria-selected={props.selected?.key === entry.key}
-                disabled={!entry.usable.ok || props.disabled}
-                onClick={() => props.onSelect(entry)}
-              >
-                {entry.title}
-              </button>
+    <>
+      <div class="transfer-columns">
+        <div class="transfer-list">
+          <h3>{props.heading}</h3>
+          <div role="listbox" aria-label={props.heading}>
+            <For each={props.entries}>
+              {(entry) => (
+                <button
+                  type="button"
+                  class="backstage-entry transfer-porter"
+                  role="option"
+                  aria-selected={props.selected?.key === entry.key}
+                  disabled={!entry.usable.ok || props.disabled}
+                  onClick={() => props.onSelect(entry)}
+                >
+                  {entry.title}
+                </button>
+              )}
+            </For>
+          </div>
+        </div>
+        <div class="transfer-settings">
+          {/* 形式を選んでいなくても出す（閉じて開き直したダイアログでも、実行中の表示が見える） */}
+          <RunView runner={props.runner} />
+          <Show when={props.selected}>
+            {(porter) => (
+              <h3 class="transfer-settings-title">
+                {porter().title}
+                <span class="transfer-porter-ext">{porter().extName}</span>
+              </h3>
             )}
-          </For>
+          </Show>
+          {props.children}
         </div>
       </div>
-      <div class="transfer-settings">
-        {/* 形式を選んでいなくても出す（閉じて開き直したダイアログでも、実行中の表示が見える） */}
-        <RunView runner={props.runner} />
-        <Show when={props.selected}>
-          {(porter) => (
-            <h3 class="transfer-settings-title">
-              {porter().title}
-              <span class="transfer-porter-ext">{porter().extName}</span>
-            </h3>
-          )}
-        </Show>
-        {props.children}
-      </div>
-    </div>
+      <Show when={props.footer}>
+        <div class="transfer-footer">{props.footer}</div>
+      </Show>
+    </>
   );
 }

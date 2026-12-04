@@ -215,7 +215,7 @@ function FieldView(props: {
         return (
           <select
             id={props.id}
-            class="options-select"
+            class="palette-input options-select"
             aria-invalid={invalid()}
             aria-describedby={describedBy()}
             onChange={(event) => {

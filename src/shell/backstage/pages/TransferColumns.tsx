@@ -48,7 +48,7 @@ export default function TransferColumns(props: TransferColumnsProps) {
           <h3>{props.heading}</h3>
           <input
             type="search"
-            class="transfer-filter"
+            class="palette-input transfer-filter"
             placeholder={t("transfer.filter.placeholder")}
             aria-label={t("transfer.filter.placeholder")}
             value={filter()}

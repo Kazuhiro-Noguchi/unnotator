@@ -2049,9 +2049,19 @@ fieldset.ribbon-group {
   border-inline-end: 1px solid var(--color-border);
 }
 
-.transfer-filter {
-  inline-size: 100%;
-  box-sizing: border-box;
+/* 素の部品（チェック・ラジオ・スクロール）も、テーマに合わせて暗く出す（color-scheme） */
+:root[data-theme="light"] .transfer-page {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] .transfer-page {
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .transfer-page {
+    color-scheme: dark;
+  }
 }
 
 .transfer-filter-none {

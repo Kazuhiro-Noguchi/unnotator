@@ -37,9 +37,8 @@ describe("書き出し・取り込みの絞り込み欄と一覧の見た目", (
       /background:\s*var\(--color-surface/,
     );
     expect(rule(".transfer-suggest")).toMatch(/position:\s*absolute/);
-    expect(css).toMatch(
-      /\.transfer-suggest-option:hover[^{]*\{[^}]*background:/,
-    );
+    // 強調は aria-selected の 1 つだけ（:hover を別に付けると、マウスとキーで 2 か所になる）
+    expect(css).not.toMatch(/\.transfer-suggest-option:hover/);
     expect(css).toMatch(
       /\.transfer-suggest-option\[aria-selected="true"\][^{]*\{[^}]*background:/,
     );

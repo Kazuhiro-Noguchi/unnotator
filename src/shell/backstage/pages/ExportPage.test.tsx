@@ -279,6 +279,31 @@ describe("形式の一覧（FR-006・FR-007）", () => {
     expect(q(".transfer-suggest")).toBeNull();
   });
 
+  it("マウスを乗せた候補が、キーの選択と同じ 1 つの選択になる（強調は 1 か所だけ）", () => {
+    setup([csv, folder]);
+    const filter = q<HTMLInputElement>(".transfer-filter") as HTMLInputElement;
+    const key = (k: string) =>
+      filter.dispatchEvent(
+        new KeyboardEvent("keydown", { key: k, bubbles: true }),
+      );
+    type(filter, "example.");
+    const options = () => all(".transfer-suggest [role=option]");
+    expect(options().length).toBeGreaterThan(1);
+    key("ArrowDown");
+    expect(options()[0]?.getAttribute("aria-selected")).toBe("true");
+    options()[1]?.dispatchEvent(
+      new PointerEvent("pointermove", { bubbles: true }),
+    );
+    const selected = options().filter(
+      (o) => o.getAttribute("aria-selected") === "true",
+    );
+    expect(selected).toHaveLength(1);
+    expect(selected[0]).toBe(options()[1]);
+    // そのまま ↓ なら、マウスの位置から次へ進む
+    key("ArrowDown");
+    expect(options()[1]?.getAttribute("aria-selected")).not.toBe("true");
+  });
+
   it("キー操作: ↓↑で候補を動かし、Enter で決め、Escape で閉じる", () => {
     setup([csv, folder]);
     const filter = q<HTMLInputElement>(".transfer-filter") as HTMLInputElement;

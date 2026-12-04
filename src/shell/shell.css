@@ -373,7 +373,7 @@
 }
 
 .dialog.wide {
-  width: min(760px, 94vw);
+  width: min(900px, 94vw);
 }
 
 .dialog-header {
@@ -2000,25 +2000,68 @@ fieldset.ribbon-group {
   gap: 12px;
 }
 
-.transfer-porters {
+.transfer-columns {
   display: flex;
-  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.transfer-list {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 4px;
+  inline-size: 220px;
+  max-block-size: 60vh;
+  overflow-y: auto;
+}
+
+.transfer-list [role="listbox"] {
+  display: flex;
+  flex-direction: column;
   gap: 4px;
 }
 
-.transfer-porter {
+.transfer-list h3,
+.transfer-settings-title {
+  margin: 0 0 4px;
+}
+
+.transfer-settings {
+  display: flex;
+  flex: 1;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 0;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* 狭い幅では縦に積む */
+@media (max-width: 640px) {
+  .transfer-columns {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .transfer-list {
+    inline-size: auto;
+    max-block-size: 30vh;
+  }
+}
+
+.transfer-porter {
+  justify-content: flex-start;
+  text-align: start;
+  overflow-wrap: anywhere;
   border: 1px solid var(--color-border);
 }
 
-.transfer-porter[aria-pressed="true"] {
+.transfer-porter[aria-selected="true"] {
   background: var(--state-selected, var(--state-hover));
   font-weight: 600;
 }
 
 .transfer-porter-ext {
+  margin-inline-start: 8px;
   color: var(--color-fg-muted);
   font-size: 0.85em;
   font-weight: 400;

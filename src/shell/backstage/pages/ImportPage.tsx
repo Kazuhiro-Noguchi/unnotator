@@ -10,7 +10,7 @@ import type { PorterEntry, PorterList } from "../../transfer/porters";
 import { type ReportContext, summarizeReport } from "../../transfer/report";
 import type { RunReport, TransferRunner } from "../../transfer/runner";
 import type { SavedOptions } from "../../transfer/saved-options";
-import RunView from "../RunView";
+import TransferColumns, { firstUsable } from "./TransferColumns";
 
 export interface ImportPageDeps {
   porters: Pick<PorterList, "entries" | "subscribe">;
@@ -45,9 +45,10 @@ export default function ImportPage(props: { deps: ImportPageDeps }) {
     entries().filter((entry) => entry.kind === "import"),
   );
   const [selectedKey, setSelectedKey] = createSignal<string | null>(null);
-  const selected = createMemo((): PorterEntry | undefined =>
-    importers().find((entry) => entry.key === selectedKey()),
-  );
+  const selected = createMemo((): PorterEntry | undefined => {
+    const chosen = importers().find((entry) => entry.key === selectedKey());
+    return chosen?.usable.ok ? chosen : firstUsable(importers());
+  });
   const [location, setLocation] = createSignal("");
   const [picking, setPicking] = createSignal(false);
   const [result, setResult] = createSignal<{
@@ -149,124 +150,116 @@ export default function ImportPage(props: { deps: ImportPageDeps }) {
           </div>
         }
       >
-        <h3>{t("transfer.import.formats")}</h3>
-        <div class="transfer-porters">
-          <For each={importers()}>
-            {(entry) => (
-              <button
-                type="button"
-                class="backstage-entry transfer-porter"
-                aria-pressed={selectedKey() === entry.key}
-                disabled={!entry.usable.ok || active()}
-                title={entry.usable.ok ? undefined : entry.usable.reason}
-                onClick={() => {
-                  setSelectedKey(entry.key);
-                  setLocation("");
-                  setResult(null);
-                }}
-              >
-                <span class="transfer-porter-title">{entry.title}</span>
-                <span class="transfer-porter-ext">{entry.extName}</span>
-              </button>
-            )}
-          </For>
-        </div>
-
-        {/* 形式を選んでいなくても出す（閉じて開き直したダイアログでも、実行中の表示が見える） */}
-        <RunView runner={deps.runner} />
-
-        <Show when={selected()} keyed>
-          {(porter) => (
-            <>
-              <p class="transfer-notice">{t("transfer.import.notice")}</p>
-              <div class="field">
-                <label for="transfer-location">
-                  {t(
-                    porter.output === "folder"
-                      ? "transfer.source.folder"
-                      : "transfer.source.file",
-                  )}
-                </label>
-                <div class="transfer-location-row">
-                  <input
-                    id="transfer-location"
-                    class="palette-input transfer-location"
-                    type="text"
-                    value={location()}
+        <TransferColumns
+          heading={t("transfer.import.formats")}
+          entries={importers()}
+          selected={selected()}
+          disabled={active()}
+          runner={deps.runner}
+          onSelect={(entry) => {
+            setSelectedKey(entry.key);
+            setLocation("");
+            setResult(null);
+          }}
+        >
+          <Show when={selected()} keyed>
+            {(porter) => (
+              <>
+                <p class="transfer-notice">{t("transfer.import.notice")}</p>
+                <div class="field">
+                  <label for="transfer-location">
+                    {t(
+                      porter.output === "folder"
+                        ? "transfer.source.folder"
+                        : "transfer.source.file",
+                    )}
+                  </label>
+                  <div class="transfer-location-row">
+                    <input
+                      id="transfer-location"
+                      class="palette-input transfer-location"
+                      type="text"
+                      value={location()}
+                      disabled={active()}
+                      onInput={(event) =>
+                        setLocation(event.currentTarget.value)
+                      }
+                    />
+                    <button
+                      type="button"
+                      class="button transfer-browse"
+                      disabled={active() || picking()}
+                      onClick={() => void browse(porter)}
+                    >
+                      {t("transfer.location.browse")}
+                    </button>
+                  </div>
+                  <Show
+                    when={
+                      porter.output === "file" &&
+                      porter.fileExtensions.length > 0
+                    }
+                  >
+                    <p class="transfer-extensions">
+                      {format(t("transfer.source.extensions"), {
+                        list: porter.fileExtensions.join(" "),
+                      })}
+                    </p>
+                  </Show>
+                </div>
+                <Show when={porter.optionsSchema !== null}>
+                  <h4>{t("transfer.options.title")}</h4>
+                  <OptionsForm
+                    schema={porter.optionsSchema ?? {}}
+                    value={options.value()}
+                    onChange={options.setValue}
                     disabled={active()}
-                    onInput={(event) => setLocation(event.currentTarget.value)}
                   />
+                </Show>
+                <div class="transfer-actions">
                   <button
                     type="button"
-                    class="button transfer-browse"
-                    disabled={active() || picking()}
-                    onClick={() => void browse(porter)}
+                    class="button primary transfer-run"
+                    disabled={problem() !== null}
+                    title={reasonText()}
+                    onClick={() => void execute()}
                   >
-                    {t("transfer.location.browse")}
+                    {t("transfer.import.run")}
                   </button>
+                  <Show when={problem()}>
+                    {(key) => <p class="transfer-run-reason">{t(key())}</p>}
+                  </Show>
                 </div>
-                <Show
-                  when={
-                    porter.output === "file" && porter.fileExtensions.length > 0
-                  }
-                >
-                  <p class="transfer-extensions">
-                    {format(t("transfer.source.extensions"), {
-                      list: porter.fileExtensions.join(" "),
-                    })}
+              </>
+            )}
+          </Show>
+
+          <Show when={summary()} keyed>
+            {(current) => (
+              <div
+                class={`transfer-result ${result()?.report.outcome === "done" ? "done" : "failed"}`}
+                role="status"
+              >
+                <p>{current.text}</p>
+                <Show when={result()?.report.outcome !== "done"}>
+                  <p>{t("transfer.result.unchanged")}</p>
+                </Show>
+                <Show when={current.skipped.length > 0}>
+                  <ul>
+                    <For each={current.skipped}>
+                      {(line) => <li>{line}</li>}
+                    </For>
+                  </ul>
+                </Show>
+                <Show when={result()?.report.outcome === "done"}>
+                  <p class="transfer-undo-hint">
+                    {t("transfer.import.undoHint")}
                   </p>
                 </Show>
               </div>
-              <Show when={porter.optionsSchema !== null}>
-                <h4>{t("transfer.options.title")}</h4>
-                <OptionsForm
-                  schema={porter.optionsSchema ?? {}}
-                  value={options.value()}
-                  onChange={options.setValue}
-                  disabled={active()}
-                />
-              </Show>
-              <div class="transfer-actions">
-                <button
-                  type="button"
-                  class="button primary transfer-run"
-                  disabled={problem() !== null}
-                  title={reasonText()}
-                  onClick={() => void execute()}
-                >
-                  {t("transfer.import.run")}
-                </button>
-                <Show when={problem()}>
-                  {(key) => <p class="transfer-run-reason">{t(key())}</p>}
-                </Show>
-              </div>
-            </>
-          )}
-        </Show>
-
-        <Show when={summary()} keyed>
-          {(current) => (
-            <div
-              class={`transfer-result ${result()?.report.outcome === "done" ? "done" : "failed"}`}
-              role="status"
-            >
-              <p>{current.text}</p>
-              <Show when={result()?.report.outcome !== "done"}>
-                <p>{t("transfer.result.unchanged")}</p>
-              </Show>
-              <Show when={current.skipped.length > 0}>
-                <ul>
-                  <For each={current.skipped}>{(line) => <li>{line}</li>}</For>
-                </ul>
-              </Show>
-              <Show when={result()?.report.outcome === "done"}>
-                <p class="transfer-undo-hint">
-                  {t("transfer.import.undoHint")}
-                </p>
-              </Show>
-            </div>
-          )}
-        </Show>
+            )}
+          </Show>
+        </TransferColumns>
       </Show>
     </div>
   );

@@ -5,14 +5,22 @@ import { createSignal, onCleanup, Show } from "solid-js";
 import { useT } from "../solid";
 import type { TransferRunner } from "../transfer/runner";
 
+const ACTIVE_PHASES: ReadonlySet<string> = new Set([
+  "preparing",
+  "running",
+  "finalizing",
+  "cancelling",
+]);
+
 export interface RunViewProps {
   runner: Pick<TransferRunner, "current" | "isActive" | "subscribe" | "cancel">;
 }
 
 export default function RunView(props: RunViewProps) {
   const t = useT();
+  // 進行中かどうかは、実行の段階で見る（終わった実行は出さない）。
   const read = () => ({
-    active: props.runner.isActive(),
+    active: ACTIVE_PHASES.has(props.runner.current()?.phase ?? "done"),
     run: props.runner.current(),
   });
   const [state, setState] = createSignal(read());

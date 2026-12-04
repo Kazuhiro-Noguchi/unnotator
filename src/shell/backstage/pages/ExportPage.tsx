@@ -31,7 +31,7 @@ import type {
 import { type ReportContext, summarizeReport } from "../../transfer/report";
 import type { RunReport, TransferRunner } from "../../transfer/runner";
 import type { SavedOptions } from "../../transfer/saved-options";
-import RunView from "../RunView";
+import TransferColumns, { firstUsable } from "./TransferColumns";
 
 export interface ExportPageDeps {
   porters: Pick<PorterList, "entries" | "subscribe">;
@@ -79,9 +79,10 @@ export default function ExportPage(props: { deps: ExportPageDeps }) {
     entries().filter((entry) => entry.kind === "export"),
   );
   const [selectedKey, setSelectedKey] = createSignal<string | null>(null);
-  const selected = createMemo((): PorterEntry | undefined =>
-    exporters().find((entry) => entry.key === selectedKey()),
-  );
+  const selected = createMemo((): PorterEntry | undefined => {
+    const chosen = exporters().find((entry) => entry.key === selectedKey());
+    return chosen?.usable.ok ? chosen : firstUsable(exporters());
+  });
   const [value, setValue] = createSignal<CommonValue>(initialCommonValue());
   const [result, setResult] = createSignal<{
     report: RunReport;
@@ -246,115 +247,104 @@ export default function ExportPage(props: { deps: ExportPageDeps }) {
           </div>
         }
       >
-        <h3>{t("transfer.export.formats")}</h3>
-        <div class="transfer-porters">
-          <For each={exporters()}>
-            {(entry) => (
-              <button
-                type="button"
-                class="backstage-entry transfer-porter"
-                aria-pressed={selectedKey() === entry.key}
-                disabled={!entry.usable.ok || active()}
-                title={entry.usable.ok ? undefined : entry.usable.reason}
-                onClick={() => {
-                  setSelectedKey(entry.key);
-                  setResult(null);
-                }}
-              >
-                <span class="transfer-porter-title">{entry.title}</span>
-                <span class="transfer-porter-ext">{entry.extName}</span>
-              </button>
-            )}
-          </For>
-        </div>
-
-        {/* 形式を選んでいなくても出す（閉じて開き直したダイアログでも、実行中の表示が見える） */}
-        <RunView runner={deps.runner} />
-
-        <Show when={selected()} keyed>
-          {(porter) => (
-            <>
-              <CommonOptions
-                porter={porter}
-                value={value()}
-                onChange={setValue}
-                selectedCount={selectedCount()}
-                labels={deps.labels()}
-                pickLocation={deps.pickLocation}
-                disabled={active()}
-              />
-              <Show when={porter.optionsSchema !== null}>
-                <h4>{t("transfer.options.title")}</h4>
-                <OptionsForm
-                  schema={porter.optionsSchema ?? {}}
-                  value={options.value()}
-                  onChange={options.setValue}
+        <TransferColumns
+          heading={t("transfer.export.formats")}
+          entries={exporters()}
+          selected={selected()}
+          disabled={active()}
+          runner={deps.runner}
+          onSelect={(entry) => {
+            setSelectedKey(entry.key);
+            setResult(null);
+          }}
+        >
+          <Show when={selected()} keyed>
+            {(porter) => (
+              <>
+                <CommonOptions
+                  porter={porter}
+                  value={value()}
+                  onChange={setValue}
+                  selectedCount={selectedCount()}
+                  labels={deps.labels()}
+                  pickLocation={deps.pickLocation}
                   disabled={active()}
                 />
-              </Show>
-              <Show when={warning().status === "counting"}>
-                <p class="transfer-warning-counting">
-                  {t("transfer.warning.counting")}
-                </p>
-              </Show>
-              <Show when={warning().status === "error"}>
-                <p class="transfer-warning-error">
-                  {t("transfer.warning.error")}
-                </p>
-              </Show>
-              <Show when={readyWarnings().length > 0}>
-                <div class="transfer-warning" role="status">
-                  <p>{t("transfer.warning.title")}</p>
+                <Show when={porter.optionsSchema !== null}>
+                  <h4>{t("transfer.options.title")}</h4>
+                  <OptionsForm
+                    schema={porter.optionsSchema ?? {}}
+                    value={options.value()}
+                    onChange={options.setValue}
+                    disabled={active()}
+                  />
+                </Show>
+                <Show when={warning().status === "counting"}>
+                  <p class="transfer-warning-counting">
+                    {t("transfer.warning.counting")}
+                  </p>
+                </Show>
+                <Show when={warning().status === "error"}>
+                  <p class="transfer-warning-error">
+                    {t("transfer.warning.error")}
+                  </p>
+                </Show>
+                <Show when={readyWarnings().length > 0}>
+                  <div class="transfer-warning" role="status">
+                    <p>{t("transfer.warning.title")}</p>
+                    <ul>
+                      <For each={readyWarnings()}>
+                        {(w) => (
+                          <li>
+                            {format(t("transfer.warning.item"), {
+                              type: sanitizeText(w.type, 80),
+                              count: w.count,
+                            })}
+                          </li>
+                        )}
+                      </For>
+                    </ul>
+                  </div>
+                </Show>
+                <div class="transfer-actions">
+                  <button
+                    type="button"
+                    class="button primary transfer-run"
+                    disabled={problem() !== null}
+                    title={reasonText()}
+                    onClick={() => void execute()}
+                  >
+                    {t("transfer.export.run")}
+                  </button>
+                  <Show when={problem()}>
+                    {(key) => <p class="transfer-run-reason">{t(key())}</p>}
+                  </Show>
+                </div>
+              </>
+            )}
+          </Show>
+
+          <Show when={summary()} keyed>
+            {(current) => (
+              <div
+                class={`transfer-result ${result()?.report.outcome === "done" ? "done" : "failed"}`}
+                role="status"
+              >
+                <p>{current.text}</p>
+                <Show when={result()?.report.outcome === "failed"}>
+                  <p>{t("transfer.result.unchanged")}</p>
+                </Show>
+                <Show when={current.skipped.length > 0}>
                   <ul>
-                    <For each={readyWarnings()}>
-                      {(w) => (
-                        <li>
-                          {format(t("transfer.warning.item"), {
-                            type: sanitizeText(w.type, 80),
-                            count: w.count,
-                          })}
-                        </li>
-                      )}
+                    <For each={current.skipped}>
+                      {(line) => <li>{line}</li>}
                     </For>
                   </ul>
-                </div>
-              </Show>
-              <div class="transfer-actions">
-                <button
-                  type="button"
-                  class="button primary transfer-run"
-                  disabled={problem() !== null}
-                  title={reasonText()}
-                  onClick={() => void execute()}
-                >
-                  {t("transfer.export.run")}
-                </button>
-                <Show when={problem()}>
-                  {(key) => <p class="transfer-run-reason">{t(key())}</p>}
                 </Show>
               </div>
-            </>
-          )}
-        </Show>
-
-        <Show when={summary()} keyed>
-          {(current) => (
-            <div
-              class={`transfer-result ${result()?.report.outcome === "done" ? "done" : "failed"}`}
-              role="status"
-            >
-              <p>{current.text}</p>
-              <Show when={result()?.report.outcome === "failed"}>
-                <p>{t("transfer.result.unchanged")}</p>
-              </Show>
-              <Show when={current.skipped.length > 0}>
-                <ul>
-                  <For each={current.skipped}>{(line) => <li>{line}</li>}</For>
-                </ul>
-              </Show>
-            </div>
-          )}
-        </Show>
+            )}
+          </Show>
+        </TransferColumns>
       </Show>
     </div>
   );

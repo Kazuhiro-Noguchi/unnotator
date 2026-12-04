@@ -121,26 +121,93 @@ const run = () => q<HTMLButtonElement>(".transfer-run");
 const location = () => q<HTMLInputElement>(".transfer-location");
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
+/** 選択状態（aria-selected か aria-current）。 */
+const isSelected = (el: Element | undefined) =>
+  el?.getAttribute("aria-selected") === "true" ||
+  ["true", "page"].includes(el?.getAttribute("aria-current") ?? "");
+
 function type(input: HTMLInputElement, value: string) {
   input.value = value;
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
 describe("形式の一覧（FR-006・FR-007）", () => {
-  it("エクスポーターを、拡張機能名つきで出す。インポーターは出さない", () => {
+  it("エクスポーターを、タイトルだけで出す（説明・拡張機能名は一覧に出さない）。インポーターは出さない", () => {
     setup([csv, folder, importer]);
     const rows = all(".transfer-porter");
     expect(rows).toHaveLength(2);
-    expect(rows[0]?.textContent).toContain("CSV");
-    expect(rows[0]?.textContent).toContain("Alpha");
-    expect(rows[1]?.textContent).toContain("Beta");
+    expect(rows[0]?.textContent).toBe("CSV");
+    expect(rows[1]?.textContent).toBe("Folder");
+    expect(q(".transfer-list")?.textContent).not.toContain("Alpha");
+    expect(q(".transfer-list")?.textContent).not.toContain("Beta");
   });
 
-  it("使えない形式は押せず、理由を title に出す", () => {
+  it("左に一覧、右に設定の 2 列。設定は一覧の外にある", () => {
+    setup([csv]);
+    const list = q(".transfer-list");
+    const settings = q(".transfer-settings");
+    expect(list).not.toBeNull();
+    expect(settings).not.toBeNull();
+    expect(list?.contains(settings as Node)).toBe(false);
+    expect(list?.querySelectorAll(".transfer-porter")).toHaveLength(1);
+    expect(settings?.querySelector(".transfer-common")).not.toBeNull();
+    expect(settings?.querySelector(".transfer-run")).not.toBeNull();
+    expect(list?.querySelector(".transfer-common, .transfer-run")).toBeNull();
+  });
+
+  it("開いたとき、選べる最初の形式を自動で選ぶ（右が空にならない）", () => {
+    setup([csv, folder]);
+    const rows = all(".transfer-porter");
+    expect(isSelected(rows[0])).toBe(true);
+    expect(isSelected(rows[1])).toBe(false);
+    expect(q(".transfer-common")).not.toBeNull();
+    expect(run()).not.toBeNull();
+  });
+
+  it("先頭が使えない形式なら、使える最初の形式を選ぶ", () => {
+    setup([blocked, csv]);
+    const rows = all(".transfer-porter");
+    expect(isSelected(rows[0])).toBe(false);
+    expect(isSelected(rows[1])).toBe(true);
+  });
+
+  it("押した行が選択状態になり、設定が差し替わる（出力先の種類が変わる）", () => {
+    setup([csv, folder]);
+    all(".transfer-porter")[1]?.click();
+    const rows = all(".transfer-porter");
+    expect(isSelected(rows[0])).toBe(false);
+    expect(isSelected(rows[1])).toBe(true);
+    expect(q(".transfer-settings")?.textContent).toContain("Beta");
+  });
+
+  it("使えない形式はグレーアウトして押せない。理由の文言は出さない", () => {
     setup([blocked, csv]);
     const row = all(".transfer-porter")[0] as HTMLButtonElement;
     expect(row.disabled).toBe(true);
-    expect(row.title).toContain("fs.export is not granted");
+    expect(row.title).toBe("");
+    expect(q(".transfer-list")?.textContent).not.toContain(
+      "fs.export is not granted",
+    );
+    row.click();
+    expect(isSelected(row)).toBe(false);
+  });
+
+  it("実行中の表示（RunView）は、選択に関係なく、右側に見える", () => {
+    const t = setup([blocked]);
+    t.setRun({
+      phase: "running",
+      fraction: 0.5,
+      message: undefined,
+      request: { porter: { title: "X" } },
+    } as never);
+    expect(q(".transfer-progress")).not.toBeNull();
+    expect(q(".transfer-list")?.contains(q(".transfer-progress"))).toBe(false);
+  });
+
+  it("使える形式が 1 つも無いときは、何も選ばない", () => {
+    setup([blocked]);
+    expect(isSelected(all(".transfer-porter")[0])).toBe(false);
+    expect(run()).toBeNull();
   });
 
   it("0 件のときは案内と、拡張機能への導線を出す", () => {
@@ -156,16 +223,15 @@ describe("形式の一覧（FR-006・FR-007）", () => {
       { ...csv, title: "<img src=x onerror=alert(1)>", extName: "<b>X</b>" },
     ]);
     expect(q(".transfer-porter img")).toBeNull();
-    expect(q(".transfer-porter b")).toBeNull();
+    expect(q(".transfer-settings b")).toBeNull();
     expect(q(".transfer-porter")?.textContent).toContain("<img");
+    expect(q(".transfer-settings")?.textContent).toContain("<b>X</b>");
   });
 });
 
 describe("共通の設定", () => {
-  it("形式を選ぶまでは出ない。選ぶと対象・ラベル・出力先が出る", () => {
+  it("自動で選ばれた形式の、対象・ラベル・出力先が出る", () => {
     setup([csv]);
-    expect(q(".transfer-common")).toBeNull();
-    all(".transfer-porter")[0]?.click();
     expect(q(".transfer-common")).not.toBeNull();
     expect(
       all('input[name="transfer-assets"]').map(
@@ -262,8 +328,8 @@ describe("実行ボタン（FR-012）", () => {
     expect(q(".transfer-run-reason")).toBeNull();
   });
 
-  it("形式を選ぶまでは、実行ボタンは出ない", () => {
-    setup([csv]);
+  it("使える形式が無ければ、実行ボタンは出ない", () => {
+    setup([blocked]);
     expect(run()).toBeNull();
   });
 

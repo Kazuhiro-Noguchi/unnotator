@@ -111,6 +111,47 @@ describe("TransferDialog", () => {
     },
   );
 
+  it("形式があれば、左に一覧（タイトルだけ）、右に設定の 2 列で、最初の形式を選んで出す", () => {
+    provideExportPage({
+      porters: {
+        entries: () => [
+          {
+            key: "com.example.a/out",
+            kind: "export",
+            extId: "com.example.a",
+            extName: "Alpha",
+            title: "CSV",
+            fileExtensions: [".csv"],
+            output: "file",
+            includesRelations: false,
+            includesGroups: false,
+            optionsSchema: null,
+            usable: { ok: true },
+          } as never,
+        ],
+        subscribe: () => () => {},
+      },
+      runner,
+      selectedAssetIds: () => [],
+      labels: () => [],
+      pickLocation: vi.fn(),
+      confirm: vi.fn(),
+      openExtensions: vi.fn(),
+      onReport: vi.fn(),
+    });
+    mount("export");
+    const row = document.querySelector(".transfer-list .transfer-porter");
+    expect(row?.textContent).toBe("CSV");
+    expect(
+      row?.getAttribute("aria-selected") === "true" ||
+        row?.getAttribute("aria-current") === "true",
+    ).toBe(true);
+    expect(
+      document.querySelector(".transfer-settings .transfer-common"),
+    ).not.toBeNull();
+    expect(document.querySelector(".transfer-empty")).toBeNull();
+  });
+
   it("Esc と閉じるボタンで閉じる", () => {
     provideEmpty();
     const { onClose } = mount("import");

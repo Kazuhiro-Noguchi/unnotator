@@ -123,6 +123,7 @@ describe("警告の帯", () => {
     choose(0);
     const band = q(".transfer-warning");
     expect(band).not.toBeNull();
+    expect(q(".transfer-settings")?.contains(band as Node)).toBe(true);
     expect(band?.textContent).toContain("polygon");
     expect(band?.textContent).toContain("3");
     expect(band?.textContent).toContain("ghost");

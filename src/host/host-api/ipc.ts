@@ -197,6 +197,16 @@ export interface HostIpc {
     relPath: string,
     data: number[],
   ): Promise<void>;
+  /**
+   * 拡張機能が決めた相対パスへ、アセットとして書く（Rust の `import_write_asset`）。書き込み先は、利用者が選んだ追加先だけ。
+   * 相対パスの最終の検査は Rust が行う。
+   */
+  importWriteAsset(
+    extId: string,
+    session: string,
+    relPath: string,
+    data: number[],
+  ): Promise<void>;
   /** 取り込みの入力を読む（Rust の `import_read_file`）。`relPath` が `null` なら、ファイル形式の入力そのもの。 */
   importReadFile(
     extId: string,
@@ -259,6 +269,9 @@ export const realHostIpc: HostIpc = {
   },
   exportWriteFile: async (extId, session, relPath, data) => {
     await commands.exportWriteFile(extId, session, relPath, data);
+  },
+  importWriteAsset: async (extId, session, relPath, data) => {
+    await commands.importWriteAsset(extId, session, relPath, data);
   },
   importReadFile: (extId, session, relPath) =>
     commands.importReadFile(extId, session, relPath),

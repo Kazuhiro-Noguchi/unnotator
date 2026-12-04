@@ -1,8 +1,9 @@
-// `export.writeFile`・`import.readFile`（T020）。権限（`fs.export`・`fs.import`）の門は `api.ts` が先に通す。
+// `export.writeFile`・`import.readFile`（T020）と、アセットの `export.readAsset`・`import.writeAsset`。権限（`fs.export`・`fs.import`）の門は `api.ts` が先に通す。
 // 拡張機能は、出力先・入力元のパスを選べない。渡せるのはセッション ID と相対パスだけ。
 // 相対パスの検査（`..`・絶対パスなど）と書き込みの範囲は、Rust 側が最終の門として行う。
 import type { Handlers } from "./api-types";
 import { invalid, positional } from "./convert";
+import { readAsset } from "./read";
 
 /** セッション ID の長さの上限。 */
 export const MAX_SESSION_ID_CHARS = 256;
@@ -54,6 +55,26 @@ export function createTransferHandlers(): Handlers {
       const bytes = toBytes(data);
       await ctx.ipc.exportWriteFile(ctx.extId, id, rel, bytes);
       return undefined;
+    },
+    "import.writeAsset": async (ctx, a) => {
+      const [session, path, data] = positional(a);
+      const id = sessionId(session);
+      const rel = relPath(path);
+      const bytes = toBytes(data);
+      await ctx.ipc.importWriteAsset(ctx.extId, id, rel, bytes);
+      return undefined;
+    },
+    // セッションは、枠の中の対称のために受け取るだけ（読めるのは `assets.read` と同じ範囲）。
+    "export.readAsset": async (ctx, a) => {
+      const [session, assetId] = positional(a);
+      sessionId(session);
+      if (typeof assetId !== "string" || assetId.length === 0)
+        throw invalid("assetId must be a non-empty string");
+      const bytes = await readAsset(ctx, assetId, 0, undefined);
+      return bytes.buffer.slice(
+        bytes.byteOffset,
+        bytes.byteOffset + bytes.byteLength,
+      );
     },
     "import.readFile": async (ctx, a) => {
       const [session, path] = positional(a);

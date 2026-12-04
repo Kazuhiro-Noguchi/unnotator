@@ -331,7 +331,7 @@ export interface ExportContext {
   progress(fraction: number, message?: string): void;
   /** ファイルを書く（destination 配下に限る） */
   writeFile(relPath: string, data: string | ArrayBuffer): Promise<void>;
-  /** 対象アセットの中身を読む（assetIds に含まれるものに限る。kind: "assets" のエクスポーター向け） */
+  /** アセットの中身を読む（project.read が必要。読める範囲と大きさの上限は host.assets.read と同じ。kind: "assets" のエクスポーター向け） */
   readAsset(assetId: Id): Promise<ArrayBuffer>;
 }
 

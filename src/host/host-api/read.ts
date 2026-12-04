@@ -26,7 +26,7 @@ import { HostApiError } from "./permissions";
 /** `assets.read` の 1 回の呼び出しで返す合計の大きさの上限。 */
 export const MAX_READ_BYTES = 64 * 1024 * 1024;
 
-async function readAsset(
+export async function readAsset(
   ctx: Ctx,
   assetId: string,
   offset: number,

@@ -13,7 +13,14 @@ function assetSetup(
   gate?: ReturnType<typeof gateAllowing>,
 ) {
   const importWriteAsset = vi.fn(async () => {});
-  const assetRead = vi.fn(async () => [104, 105]);
+  const assetRead = vi.fn(
+    async (
+      _ext: string,
+      _id: string,
+      offset: number,
+      _length: number | null,
+    ) => (offset === 0 ? [104, 105] : []),
+  );
   const t = setup({
     ...(gate === undefined ? {} : { gate }),
     ipc: { importWriteAsset, assetRead, ...ipc },
@@ -90,7 +97,7 @@ describe("import.writeAsset", () => {
     expect(importWriteAsset).not.toHaveBeenCalled();
   });
 
-  it("1 回 64 MiB を超える中身は拒否。ちょうど 64 MiB は通る", async () => {
+  it("1 回 64 MiB を超える中身は拒否（境界の通過は export.writeFile の試験と同じ変換なので、メモリを節約してここでは試さない）", async () => {
     const { call, importWriteAsset } = assetSetup();
     await expect(
       call("import.writeAsset", [
@@ -100,12 +107,6 @@ describe("import.writeAsset", () => {
       ]),
     ).rejects.toMatchObject({ code: "ValidationFailed" });
     expect(importWriteAsset).not.toHaveBeenCalled();
-    await call("import.writeAsset", [
-      "s1",
-      "x.bin",
-      new ArrayBuffer(MAX_WRITE),
-    ]);
-    expect(importWriteAsset).toHaveBeenCalledTimes(1);
   });
 
   it("Rust がパスを拒否したら、理由の文を保ったまま ValidationFailed。権限の拒否は PermissionDenied、開いていないセッションは NotFound", async () => {
@@ -139,7 +140,7 @@ describe("export.readAsset", () => {
     const { call, assetRead } = assetSetup();
     const out = (await call("export.readAsset", ["s1", "a1"])) as ArrayBuffer;
     expect(new Uint8Array(out)).toEqual(new Uint8Array([104, 105]));
-    expect(assetRead).toHaveBeenCalledWith(EXT, "a1", 0, null);
+    expect(assetRead).toHaveBeenNthCalledWith(1, EXT, "a1", 0, null);
   });
 
   it("project.read が無いと PermissionDenied（fs.export だけでは読めない）", async () => {

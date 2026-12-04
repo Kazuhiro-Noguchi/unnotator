@@ -7,7 +7,7 @@ import ImportBody from "./ImportBody";
 import type { AssetAddDeps } from "./pages/AssetAddPage";
 import ExportPage, { type ExportPageDeps } from "./pages/ExportPage";
 import { GuidePage } from "./pages/GuidePage";
-import ImportPage, { type ImportPageDeps } from "./pages/ImportPage";
+import type { ImportPageDeps } from "./pages/ImportPage";
 
 export type { AssetAddDeps, ExportPageDeps, ImportPageDeps };
 

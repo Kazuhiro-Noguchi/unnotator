@@ -28,7 +28,13 @@ export interface ImportPageDeps {
   onReport(report: RunReport, context: ReportContext): void;
 }
 
-export default function ImportPage(props: { deps: ImportPageDeps }) {
+/** 取り込みの種類: アノテーション（作業場に溜めて、1 回で確定）か、アセットの追加（拡張機能が変換して、プロジェクトのフォルダへ書く）。 */
+export type ImportTarget = "annotations" | "assets";
+
+export default function ImportPage(props: {
+  deps: ImportPageDeps;
+  target?: ImportTarget | undefined;
+}) {
   const t = useT();
   const { deps } = props;
 
@@ -41,9 +47,14 @@ export default function ImportPage(props: { deps: ImportPageDeps }) {
     }),
   );
 
+  const mode = (): ImportTarget => props.target ?? "annotations";
   const importers = createMemo(() =>
-    entries().filter((entry) => entry.kind === "import"),
+    entries().filter(
+      (entry) => entry.kind === "import" && entry.target === mode(),
+    ),
   );
+  const [dest, setDest] = createSignal("");
+  const [conflict, setConflict] = createSignal<"rename" | "skip">("rename");
   const [selectedKey, setSelectedKey] = createSignal<string | null>(null);
   const selected = createMemo((): PorterEntry | undefined => {
     const chosen = importers().find((entry) => entry.key === selectedKey());
@@ -105,9 +116,13 @@ export default function ImportPage(props: { deps: ImportPageDeps }) {
           extId: porter.extId,
           title: porter.title,
           input: porter.output,
+          target: porter.target,
         },
         location: location().trim(),
         options: checked.value,
+        ...(porter.target === "assets"
+          ? { assets: { dest: dest().trim(), conflict: conflict() } }
+          : {}),
       });
     } catch (error) {
       // 同時に 1 つ（busy）は、ボタンが無効なので、競合したときだけ。何もしない。
@@ -139,7 +154,13 @@ export default function ImportPage(props: { deps: ImportPageDeps }) {
         when={importers().length > 0}
         fallback={
           <div class="transfer-empty">
-            <p>{t("backstage.import.guide")}</p>
+            <p>
+              {t(
+                mode() === "assets"
+                  ? "assetAdd.convert.guide"
+                  : "backstage.import.guide",
+              )}
+            </p>
             <button
               type="button"
               class="button transfer-open-extensions"
@@ -151,7 +172,11 @@ export default function ImportPage(props: { deps: ImportPageDeps }) {
         }
       >
         <TransferColumns
-          heading={t("transfer.import.formats")}
+          heading={t(
+            mode() === "assets"
+              ? "assetAdd.convert.formats"
+              : "transfer.import.formats",
+          )}
           entries={importers()}
           selected={selected()}
           disabled={active()}
@@ -183,7 +208,13 @@ export default function ImportPage(props: { deps: ImportPageDeps }) {
           <Show when={selected()} keyed>
             {(porter) => (
               <>
-                <p class="transfer-notice">{t("transfer.import.notice")}</p>
+                <p class="transfer-notice">
+                  {t(
+                    porter.target === "assets"
+                      ? "assetAdd.convert.notice"
+                      : "transfer.import.notice",
+                  )}
+                </p>
                 <div class="field">
                   <label for="transfer-location">
                     {t(
@@ -225,6 +256,37 @@ export default function ImportPage(props: { deps: ImportPageDeps }) {
                     </p>
                   </Show>
                 </div>
+                <Show when={porter.target === "assets"}>
+                  <div class="field">
+                    <label for="import-assets-dest">{t("assetAdd.dest")}</label>
+                    <input
+                      id="import-assets-dest"
+                      class="palette-input import-assets-dest"
+                      type="text"
+                      value={dest()}
+                      placeholder={t("assetAdd.dest.placeholder")}
+                      disabled={active()}
+                      onInput={(event) => setDest(event.currentTarget.value)}
+                    />
+                  </div>
+                  <fieldset class="asset-add-conflict" disabled={active()}>
+                    <legend>{t("assetAdd.conflict.title")}</legend>
+                    <For each={["rename", "skip"] as const}>
+                      {(c) => (
+                        <label class="asset-add-conflict-option">
+                          <input
+                            type="radio"
+                            name="import-assets-conflict"
+                            value={c}
+                            checked={conflict() === c}
+                            onChange={() => setConflict(c)}
+                          />
+                          {t(`assetAdd.conflict.${c}`)}
+                        </label>
+                      )}
+                    </For>
+                  </fieldset>
+                </Show>
                 <Show when={porter.optionsSchema !== null}>
                   <h4>{t("transfer.options.title")}</h4>
                   <OptionsForm
@@ -255,7 +317,27 @@ export default function ImportPage(props: { deps: ImportPageDeps }) {
                     </For>
                   </ul>
                 </Show>
-                <Show when={result()?.report.outcome === "done"}>
+                <Show when={result()?.report.assets}>
+                  {(assets) => (
+                    <p>
+                      {format(t("assetAdd.result"), {
+                        added: String(assets().added),
+                        existing: String(assets().existing),
+                        renamed: String(assets().renamed),
+                        skipped: String(assets().skipped),
+                        overwritten: String(assets().overwritten),
+                        rejected: String(assets().rejected.length),
+                      })}
+                    </p>
+                  )}
+                </Show>
+                <Show
+                  when={
+                    result()?.report.outcome === "done" &&
+                    result()?.context.kind === "import" &&
+                    mode() === "annotations"
+                  }
+                >
                   <p class="transfer-undo-hint">
                     {t("transfer.import.undoHint")}
                   </p>

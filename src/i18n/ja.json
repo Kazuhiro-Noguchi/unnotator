@@ -618,5 +618,9 @@
   "assetAdd.error.plan": "下見に失敗しました",
   "assetAdd.error.run": "追加に失敗しました",
   "assetAdd.kind.assets": "アセットの追加",
-  "assetAdd.kind.annotations": "アノテーションのインポート"
+  "assetAdd.kind.annotations": "アノテーションのインポート",
+  "assetAdd.convert.guide": "変換してアセットを追加できる拡張機能がありません。拡張機能を導入すると、ここに出ます。",
+  "assetAdd.convert.formats": "変換して追加する形式",
+  "assetAdd.convert.notice": "拡張機能が、選んだファイルやフォルダを変換して、追加先のフォルダへ書きます。同じ名前で中身が違うものは、別名で追加するか、追加しないかを選べます（上書きはできません）。この追加は、元に戻す（Ctrl+Z）では取り消せません。",
+  "assetAdd.kind.convert": "変換して追加"
 }

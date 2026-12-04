@@ -618,5 +618,9 @@
   "assetAdd.error.plan": "Could not check the files",
   "assetAdd.error.run": "Could not add the files",
   "assetAdd.kind.assets": "Add assets",
-  "assetAdd.kind.annotations": "Import annotations"
+  "assetAdd.kind.annotations": "Import annotations",
+  "assetAdd.convert.guide": "No extension can convert and add assets. Install one to see it here.",
+  "assetAdd.convert.formats": "Convert and add",
+  "assetAdd.convert.notice": "The extension converts the chosen file or folder and writes the results into the destination folder. For the same name with different content, you can add under another name or skip (overwriting is not possible). This cannot be undone with Undo (Ctrl+Z).",
+  "assetAdd.kind.convert": "Convert and add"
 }

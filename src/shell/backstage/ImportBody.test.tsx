@@ -36,8 +36,13 @@ describe("インポートのダイアログの中身", () => {
     const tabs = [
       ...document.querySelectorAll<HTMLElement>(".import-kind-tab"),
     ];
-    expect(tabs).toHaveLength(2);
+    expect(tabs).toHaveLength(3);
     expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
+    tabs[2]?.click();
+    await tick();
+    expect(q(".asset-add")).toBeNull();
+    expect(tabs[2]?.getAttribute("aria-selected")).toBe("true");
+    // 変換して追加（部品が無いときは案内だけ）
     tabs[1]?.click();
     await tick();
     expect(q(".asset-add")).toBeNull();

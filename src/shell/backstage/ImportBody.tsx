@@ -5,8 +5,8 @@ import AssetAddPage, { type AssetAddDeps } from "./pages/AssetAddPage";
 import { GuidePage } from "./pages/GuidePage";
 import ImportPage, { type ImportPageDeps } from "./pages/ImportPage";
 
-type Kind = "assets" | "annotations";
-const KINDS: readonly Kind[] = ["assets", "annotations"];
+type Kind = "assets" | "convert" | "annotations";
+const KINDS: readonly Kind[] = ["assets", "convert", "annotations"];
 
 export default function ImportBody(props: {
   assetAdd: AssetAddDeps | null;
@@ -31,20 +31,21 @@ export default function ImportBody(props: {
           )}
         </For>
       </div>
-      <Show
-        when={kind() === "assets"}
-        fallback={
-          props.annotations === null ? (
-            <GuidePage message="backstage.import.guide" />
-          ) : (
-            <ImportPage deps={props.annotations} />
-          )
-        }
-      >
+      <Show when={kind() === "assets"}>
         {props.assetAdd === null ? (
           <GuidePage message="backstage.import.guide" />
         ) : (
           <AssetAddPage deps={props.assetAdd} />
+        )}
+      </Show>
+      <Show when={kind() !== "assets"}>
+        {props.annotations === null ? (
+          <GuidePage message="backstage.import.guide" />
+        ) : (
+          <ImportPage
+            deps={props.annotations}
+            target={kind() === "convert" ? "assets" : "annotations"}
+          />
         )}
       </Show>
     </div>

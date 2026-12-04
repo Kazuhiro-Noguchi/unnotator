@@ -358,6 +358,7 @@ describe("実行ボタン（FR-012）", () => {
         extId: csv.extId,
         title: "CSV",
         input: "file",
+        target: "annotations",
       },
       location: "/in/a.csv",
       options: {},

@@ -65,7 +65,7 @@ function mount(kind: "import" | "export") {
   );
   // インポートは、既定が「アセットの追加」。これらの試験はアノテーションのインポート側を見る。
   if (kind === "import") {
-    document.querySelectorAll<HTMLElement>(".import-kind-tab")[1]?.click();
+    document.querySelectorAll<HTMLElement>(".import-kind-tab")[2]?.click();
   }
   return { onClose };
 }

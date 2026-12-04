@@ -87,6 +87,22 @@ pub struct FolderReport {
     pub links_ignored: u64,
 }
 
+/// 追加の下見の結果（確認画面の件数）。何も書かずに数える。
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PlanReport {
+    /// 取り込む候補のファイル数（拒否したものは含めない）。
+    pub files: u64,
+    /// そのうち、書く必要があるもの（新規と、中身が違うもの）の大きさの合計。
+    pub bytes: u64,
+    pub new: u64,
+    /// すでに同じ中身があるもの。
+    pub existing: u64,
+    /// 同じ場所に違う中身があるもの（取り込み先からの相対）。上書きの警告の対象。
+    pub conflicts: Vec<String>,
+    pub rejected: Vec<(String, String)>,
+    pub links_ignored: u64,
+}
+
 /// 制御文字・Windows で使えない文字・`.unnotator` を含めて、相対パスを文字列だけで検査する。
 pub fn check_asset_relative(rel: &str) -> Result<(), PathReason> {
     if rel.chars().any(|c| c.is_control()) {
@@ -191,6 +207,31 @@ impl AssetAdder {
         if cancel.load(Ordering::Relaxed) {
             return Err(TransferError::Cancelled);
         }
+        self.preflight_folder(src_dir, dest_prefix)?;
+
+        let mut report = FolderReport::default();
+        let mut files_done = 0u64;
+        let mut bytes_done = 0u64;
+        self.walk_folder(
+            src_dir,
+            "",
+            0,
+            dest_prefix,
+            cancel,
+            progress,
+            &mut report,
+            &mut files_done,
+            &mut bytes_done,
+        )?;
+        Ok(report)
+    }
+
+    /// `copy_folder` と同じ前提の検査（コピー元・重なり・接頭辞）。
+    fn preflight_folder(
+        &self,
+        src_dir: &Path,
+        dest_prefix: Option<&str>,
+    ) -> Result<(), TransferError> {
         let src_meta = fs::symlink_metadata(src_dir)?;
         if is_link(&src_meta) {
             return Err(TransferError::Path(PathReason::SymlinkEscape));
@@ -211,22 +252,127 @@ impl AssetAdder {
             check_asset_relative(prefix)?;
             self.root.resolve(prefix)?;
         }
+        Ok(())
+    }
 
-        let mut report = FolderReport::default();
-        let mut files_done = 0u64;
-        let mut bytes_done = 0u64;
-        self.walk_folder(
-            src_dir,
-            "",
-            0,
-            dest_prefix,
-            cancel,
-            progress,
-            &mut report,
-            &mut files_done,
-            &mut bytes_done,
-        )?;
-        Ok(report)
+    /// `copy_folder` を実行したときの見立て。何も書かない。上限を超えるときは `LimitExceeded`。
+    pub fn plan_folder(
+        &self,
+        src_dir: &Path,
+        dest_prefix: Option<&str>,
+        cancel: &AtomicBool,
+    ) -> Result<PlanReport, TransferError> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(TransferError::Cancelled);
+        }
+        self.preflight_folder(src_dir, dest_prefix)?;
+        let mut plan = PlanReport::default();
+        self.plan_walk(src_dir, "", 0, dest_prefix, cancel, &mut plan)?;
+        Ok(plan)
+    }
+
+    /// `copy_file` を実行したときの見立て。何も書かない。
+    pub fn plan_file(
+        &self,
+        rel: &str,
+        src: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<PlanReport, TransferError> {
+        let mut plan = PlanReport::default();
+        self.plan_one(rel, src, cancel, &mut plan)?;
+        Ok(plan)
+    }
+
+    fn plan_walk(
+        &self,
+        dir: &Path,
+        walk_rel: &str,
+        depth: usize,
+        dest_prefix: Option<&str>,
+        cancel: &AtomicBool,
+        plan: &mut PlanReport,
+    ) -> Result<(), TransferError> {
+        let mut entries = Vec::new();
+        for res in fs::read_dir(dir)? {
+            entries.push(res?);
+        }
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(TransferError::Cancelled);
+            }
+            let path = entry.path();
+            let meta = fs::symlink_metadata(&path)?;
+            if is_link(&meta) {
+                plan.links_ignored += 1;
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let entry_rel = join_rel(walk_rel, &name);
+            let dest_rel = join_prefix(dest_prefix, &entry_rel);
+            if entry.file_name().into_string().is_err() {
+                plan.rejected
+                    .push((dest_rel, PathReason::InvalidChar.code().to_owned()));
+                continue;
+            }
+            if depth + 1 > MAX_FOLDER_DEPTH {
+                plan.rejected
+                    .push((dest_rel, PathReason::TooLong.code().to_owned()));
+                continue;
+            }
+            if meta.is_dir() {
+                self.plan_walk(&path, &entry_rel, depth + 1, dest_prefix, cancel, plan)?;
+            } else if meta.is_file() {
+                if let Err(reason) = check_asset_relative(&dest_rel) {
+                    plan.rejected.push((dest_rel, reason.code().to_owned()));
+                    continue;
+                }
+                self.plan_one(&dest_rel, &path, cancel, plan)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn plan_one(
+        &self,
+        rel: &str,
+        src: &Path,
+        cancel: &AtomicBool,
+        plan: &mut PlanReport,
+    ) -> Result<(), TransferError> {
+        check_asset_relative(rel)?;
+        let target = self.root.resolve(rel)?;
+        let meta = fs::symlink_metadata(src)?;
+        if is_link(&meta) {
+            return Err(TransferError::Path(PathReason::SymlinkEscape));
+        }
+        if !meta.is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "コピー元が通常のファイルではありません",
+            )
+            .into());
+        }
+        let len = meta.len();
+        plan.files += 1;
+        match classify_target_file(&target, src, len, cancel)? {
+            Classification::Same => plan.existing += 1,
+            Classification::New => {
+                plan.new += 1;
+                plan.bytes = plan.bytes.saturating_add(len);
+            }
+            Classification::Different => {
+                plan.conflicts.push(rel.to_owned());
+                plan.bytes = plan.bytes.saturating_add(len);
+            }
+        }
+        if plan.files > self.max_files {
+            return Err(TransferError::LimitExceeded("追加するファイルの数"));
+        }
+        if plan.bytes > self.max_bytes {
+            return Err(TransferError::LimitExceeded("追加全体の大きさ"));
+        }
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]

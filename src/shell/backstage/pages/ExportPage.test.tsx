@@ -218,42 +218,11 @@ describe("形式の一覧（FR-006・FR-007）", () => {
     expect(titles()).toEqual(["CSV", "Folder"]);
   });
 
-  it("詳細検索のアイコンを押すと、検索欄の下に項目別の欄が伸びる（もう一度押すと閉じる）", () => {
+  it("詳細検索は無い（検索欄だけ）", () => {
     setup([csv, folder]);
-    const toggle = q<HTMLButtonElement>(".transfer-advanced-toggle");
-    expect(toggle).not.toBeNull();
-    expect(toggle?.getAttribute("aria-label")).toBe("詳細検索");
-    expect(toggle?.querySelector("svg")).not.toBeNull();
-    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+    expect(q(".transfer-advanced-toggle")).toBeNull();
     expect(q(".transfer-advanced")).toBeNull();
-    toggle?.click();
-    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
-    const panel = q(".transfer-advanced");
-    expect(panel).not.toBeNull();
-    expect(q(".transfer-list")?.contains(panel as Node)).toBe(true);
-    expect(all(".transfer-advanced input").length).toBe(3);
-    toggle?.click();
-    expect(q(".transfer-advanced")).toBeNull();
-  });
-
-  it("詳細検索の欄は、項目ごとに絞り込み、検索欄とも併せて効く", () => {
-    setup([csv, folder]);
-    q<HTMLButtonElement>(".transfer-advanced-toggle")?.click();
-    const [title, extension, fileExt] = all<HTMLInputElement>(
-      ".transfer-advanced input",
-    );
-    const titles = () => all(".transfer-porter").map((r) => r.textContent);
-    type(extension as HTMLInputElement, "beta");
-    expect(titles()).toEqual(["Folder"]);
-    type(extension as HTMLInputElement, "");
-    type(fileExt as HTMLInputElement, ".csv");
-    expect(titles()).toEqual(["CSV"]);
-    type(fileExt as HTMLInputElement, "");
-    type(title as HTMLInputElement, "fol");
-    expect(titles()).toEqual(["Folder"]);
-    // 検索欄と併せる（両方に合うものだけ）
-    type(q<HTMLInputElement>(".transfer-filter") as HTMLInputElement, "alpha");
-    expect(titles()).toEqual([]);
+    expect(all(".transfer-list input").length).toBe(1);
   });
 
   it("検索欄は、候補（予測）を出せる: 形式名・拡張機能名・ID・拡張子を重複なしで", () => {
@@ -277,27 +246,6 @@ describe("形式の一覧（FR-006・FR-007）", () => {
       ]),
     );
     expect(new Set(values).size).toBe(values.length);
-  });
-
-  it("詳細検索の各欄は、その項目の候補だけを出す", () => {
-    setup([csv, folder]);
-    q<HTMLButtonElement>(".transfer-advanced-toggle")?.click();
-    const [title, extension, fileExt] = all<HTMLInputElement>(
-      ".transfer-advanced input",
-    );
-    const optionsOf = (input: HTMLInputElement | undefined) =>
-      Array.from(
-        document
-          .getElementById(input?.getAttribute("list") ?? "")
-          ?.querySelectorAll("option") ?? [],
-      ).map((o) => o.value);
-    expect(optionsOf(title).sort()).toEqual(["CSV", "Folder"]);
-    expect(optionsOf(extension)).toEqual(
-      expect.arrayContaining(["Alpha", "Beta", "com.example.a"]),
-    );
-    expect(optionsOf(extension)).not.toContain("CSV");
-    expect(optionsOf(fileExt)).toContain(csv.fileExtensions[0] as string);
-    expect(optionsOf(fileExt)).not.toContain("Alpha");
   });
 
   it("絞り込みで 0 件になったら、一覧は空になり、該当なしを出す。選択と設定は変わらない", () => {

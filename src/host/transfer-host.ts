@@ -48,7 +48,11 @@ export type ProgressSink = (
 ) => void;
 
 export interface TransferFrame {
-  call(m: string, a: unknown): Promise<unknown>;
+  call(
+    m: string,
+    a: unknown,
+    options?: { timeoutMs?: number | null },
+  ): Promise<unknown>;
 }
 
 /** 取り込みの作業場への振り分け（`HostApi.importStaging`）。 */
@@ -251,13 +255,18 @@ export function createTransferHost(deps: TransferHostDeps): TransferHost {
     request.signal.addEventListener("abort", onAbort, { once: true });
     try {
       const invoked = live
-        .call("invoke", {
-          kind,
-          localId: request.localId,
-          member,
-          args: [context],
-          withSignal: token,
-        })
+        .call(
+          "invoke",
+          {
+            kind,
+            localId: request.localId,
+            member,
+            args: [context],
+            withSignal: token,
+          },
+          // 書き出し・取り込みは長くかかってよい。中止と 10 秒の打ち切りは runner が行う
+          { timeoutMs: null },
+        )
         .catch((error: unknown) => {
           const text =
             error instanceof ChannelError || error instanceof Error

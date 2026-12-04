@@ -110,6 +110,8 @@ describe("書き出し", () => {
         ],
         withSignal: expect.any(String),
       }),
+      // 長くかかってよい呼び出し（既定の 30 秒の `Timeout` を使わない）
+      { timeoutMs: null },
     );
   });
 
@@ -276,6 +278,8 @@ describe("取り込み", () => {
         member: "import",
         args: [{ source: "/Users/me/in.csv", options: {}, session: SESSION }],
       }),
+      // 長くかかってよい呼び出し（既定の 30 秒の `Timeout` を使わない）
+      { timeoutMs: null },
     );
   });
 

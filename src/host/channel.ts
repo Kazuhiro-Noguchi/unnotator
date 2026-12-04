@@ -244,7 +244,7 @@ export interface HostChannelOptions {
 interface Pending {
   resolve: (value: unknown) => void;
   reject: (error: ChannelError) => void;
-  timer: ReturnType<typeof setTimeout>;
+  timer: ReturnType<typeof setTimeout> | undefined;
 }
 
 /** 本体側から見た、1 つの枠との通信。port ごとに 1 つ作る。 */
@@ -269,17 +269,31 @@ export class HostChannel {
     return this.pending.size;
   }
 
-  /** 枠の関数（provider・コマンドなど）を呼ぶ。30 秒で `Timeout`。 */
-  call(m: string, a: unknown): Promise<unknown> {
+  /**
+   * 枠の関数（provider・コマンドなど）を呼ぶ。既定は 30 秒で `Timeout`。
+   * 書き出し・取り込みのように、正当に長くかかる呼び出しは `timeoutMs: null`
+   * （時間の制限なし。中止と打ち切りは、呼び出し側が行う）。
+   */
+  call(
+    m: string,
+    a: unknown,
+    options?: { timeoutMs?: number | null },
+  ): Promise<unknown> {
     if (this.closed)
       return Promise.reject(new ChannelError("Closed", "channel closed"));
     const id = this.nextId++;
-    const timeoutMs = this.options.timeoutMs ?? CHANNEL_LIMITS.timeoutMs;
+    const timeoutMs =
+      options?.timeoutMs !== undefined
+        ? options.timeoutMs
+        : (this.options.timeoutMs ?? CHANNEL_LIMITS.timeoutMs);
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new ChannelError("Timeout", `no response to ${m}`));
-      }, timeoutMs);
+      const timer =
+        timeoutMs === null
+          ? undefined
+          : setTimeout(() => {
+              this.pending.delete(id);
+              reject(new ChannelError("Timeout", `no response to ${m}`));
+            }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
       this.port.postMessage({ t: "call", id, m, a });
     });

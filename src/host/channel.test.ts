@@ -253,6 +253,37 @@ describe("HostChannel", () => {
       vi.useRealTimers();
     }
   });
+  it("call に timeoutMs: null を渡すと、時間では失敗しない（書き出し・取り込み用）", async () => {
+    vi.useFakeTimers();
+    try {
+      const { port, sent } = fakePort();
+      const ch = new HostChannel(port, {
+        extId: "a.b",
+        methods,
+        handle: vi.fn(),
+      });
+      let settled = false;
+      const p = ch.call("provider.run", null, { timeoutMs: null });
+      p.then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        },
+      );
+      await vi.advanceTimersByTimeAsync(CHANNEL_LIMITS.timeoutMs * 10);
+      expect(settled).toBe(false);
+      expect(ch.pendingCount).toBe(1);
+      const id = (sent[0] as { id: number }).id;
+      port.onmessage?.({
+        data: { t: "res", id, ok: true, v: 7 },
+      } as MessageEvent);
+      await expect(p).resolves.toBe(7);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("call に res が来ると解決する", async () => {
     const { port, sent } = fakePort();
     const ch = new HostChannel(port, {

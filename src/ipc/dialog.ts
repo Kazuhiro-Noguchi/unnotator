@@ -30,3 +30,10 @@ export const openFileDialog = (options: {
   title: string;
   filters: { name: string; extensions: string[] }[];
 }): Promise<string | null> => open(options);
+
+/** コピーするファイルを複数選ぶ（アセットの追加）。キャンセルは null。 */
+export const openFilesDialog = (options: {
+  directory: false;
+  multiple: true;
+  title: string;
+}): Promise<string[] | null> => open(options);

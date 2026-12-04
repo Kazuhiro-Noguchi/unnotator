@@ -3,11 +3,13 @@
 // 渡される前（試験・開発の素の起動）は、案内だけを出す。
 import { createSignal, type JSX } from "solid-js";
 import { createComponent } from "solid-js/web";
+import ImportBody from "./ImportBody";
+import type { AssetAddDeps } from "./pages/AssetAddPage";
 import ExportPage, { type ExportPageDeps } from "./pages/ExportPage";
 import { GuidePage } from "./pages/GuidePage";
 import ImportPage, { type ImportPageDeps } from "./pages/ImportPage";
 
-export type { ExportPageDeps, ImportPageDeps };
+export type { AssetAddDeps, ExportPageDeps, ImportPageDeps };
 
 const [exportDeps, setExportDeps] = createSignal<ExportPageDeps | null>(null);
 
@@ -23,12 +25,19 @@ export function provideImportPage(deps: ImportPageDeps | null): void {
   setImportDeps(deps);
 }
 
-/** 取り込みのページ（ダイアログが描く）。部品を渡す前は、案内だけ。 */
+const [assetAddDeps, setAssetAddDeps] = createSignal<AssetAddDeps | null>(null);
+
+/** アセットの追加（本体の機能）が使う部品を渡す（起動時に 1 回）。 */
+export function provideAssetAddPage(deps: AssetAddDeps | null): void {
+  setAssetAddDeps(deps);
+}
+
+/** インポートのダイアログの中身（アセットの追加 / アノテーションのインポート）。部品を渡す前は、案内だけ。 */
 export function importPageBody(): JSX.Element {
-  const deps = importDeps();
-  return deps === null
-    ? createComponent(GuidePage, { message: "backstage.import.guide" })
-    : createComponent(ImportPage, { deps });
+  return createComponent(ImportBody, {
+    assetAdd: assetAddDeps(),
+    annotations: importDeps(),
+  });
 }
 
 /** 書き出しのページ（ダイアログが描く）。部品を渡す前は、案内だけ。 */

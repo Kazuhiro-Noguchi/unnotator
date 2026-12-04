@@ -2,14 +2,19 @@
 // App から 1 回だけ呼ぶ。
 
 import { transferHost } from "./host/instance";
-import { currentLanguage, t } from "./i18n";
+import { currentLanguage, format, t } from "./i18n";
 import { commands } from "./ipc";
 import {
   openDirectoryDialog,
   openFileDialog,
+  openFilesDialog,
   saveFileDialog,
 } from "./ipc/dialog";
-import { provideExportPage, provideImportPage } from "./shell/backstage";
+import {
+  provideAssetAddPage,
+  provideExportPage,
+  provideImportPage,
+} from "./shell/backstage";
 import { explorer } from "./shell/explorer/instance";
 import type { ExtensionsPort } from "./shell/extensions/port";
 import { settingsPort } from "./shell/ipc-port";
@@ -20,7 +25,7 @@ import { ctx, notify, statusStore } from "./shell/services";
 import type { PickLocation } from "./shell/transfer/common-options";
 import { createTransferGuard } from "./shell/transfer/guard";
 import { bindTransferLock } from "./shell/transfer/lock";
-import { createTransferPort } from "./shell/transfer/port";
+import { createAssetAddPort, createTransferPort } from "./shell/transfer/port";
 import { createPorterList } from "./shell/transfer/porters";
 import { createPreflight } from "./shell/transfer/preflight";
 import { type ReportContext, reportRun } from "./shell/transfer/report";
@@ -117,6 +122,46 @@ export function installTransferUi(options: {
       log: (extId, level, message) =>
         void commands.extHostLog(extId, level, message).catch(() => {}),
     });
+
+  provideAssetAddPage({
+    port: createAssetAddPort(),
+    pickFiles: async () => {
+      try {
+        return await openFilesDialog({
+          title: t("assetAdd.pickFiles"),
+          multiple: true,
+          directory: false,
+        });
+      } catch {
+        return null;
+      }
+    },
+    pickFolder: async () => {
+      try {
+        return await openDirectoryDialog({
+          directory: true,
+          multiple: false,
+          title: t("assetAdd.pickFolder"),
+          canCreateDirectories: false,
+        });
+      } catch {
+        return null;
+      }
+    },
+    onDone: (done) =>
+      notify(
+        "info",
+        format(t("assetAdd.result"), {
+          added: String(done.added),
+          existing: String(done.existing),
+          renamed: String(done.renamed),
+          skipped: String(done.skipped),
+          overwritten: String(done.overwritten),
+          rejected: String(done.rejected.length),
+        }),
+        { source: "core" },
+      ),
+  });
 
   provideImportPage({
     porters,

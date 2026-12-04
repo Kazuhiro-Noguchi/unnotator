@@ -64,9 +64,9 @@ describe("コアのリボンの定義", () => {
       .flatMap((t) => t.groups)
       .find((g) => g.id === "home.project");
     expect(project?.controls).toEqual([
+      { kind: "largeButton", command: "core.project.import" },
+      { kind: "largeButton", command: "core.project.export" },
       { kind: "largeButton", command: "core.project.settings" },
-      { kind: "smallButton", command: "core.project.import" },
-      { kind: "smallButton", command: "core.project.export" },
     ]);
   });
 

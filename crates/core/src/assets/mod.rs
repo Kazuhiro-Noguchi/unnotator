@@ -125,10 +125,12 @@ pub fn overwrite_impact(
 ) -> Result<Vec<AssetImpact>, StoreError> {
     let mut asset = conn.prepare("SELECT id FROM assets WHERE root_key = '' AND rel_path = ?1")?;
     let mut annotations = conn.prepare("SELECT COUNT(*) FROM annotations WHERE asset_id = ?1")?;
+    // どちらの端も、アノテーションをアセットで引いてから、関係の索引（from_id・to_id）で引く（関係の全件を舐めない）。
     let mut relations = conn.prepare(
-        "SELECT COUNT(*) FROM relations r WHERE \
-         EXISTS (SELECT 1 FROM annotations a WHERE a.id = r.from_id AND a.asset_id = ?1) \
-         OR EXISTS (SELECT 1 FROM annotations a WHERE a.id = r.to_id AND a.asset_id = ?1)",
+        "SELECT COUNT(*) FROM ( \
+           SELECT r.id FROM annotations a JOIN relations r ON r.from_id = a.id WHERE a.asset_id = ?1 \
+           UNION \
+           SELECT r.id FROM annotations a JOIN relations r ON r.to_id = a.id WHERE a.asset_id = ?1)",
     )?;
     let mut groups = conn.prepare(
         "SELECT COUNT(DISTINCT m.group_id) FROM group_members m \

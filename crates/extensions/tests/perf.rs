@@ -123,3 +123,54 @@ fn install_a_hundred_packages_and_build_the_registry() {
     // ディスクの速さに左右される（実測 2〜3.7 秒）。目標の 3 秒は観察し、ここでは桁の違いだけを見る
     assert!(took < 8_000);
 }
+
+// ---- 012: アセットの追加（下見とコピー） ----
+
+fn make_source_tree(root: &std::path::Path, files: usize, dirs: usize) {
+    for i in 0..files {
+        let dir = root.join(format!("d{:03}", i % dirs));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("f{i:06}.bin")), format!("content-{i}")).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "性能の計測。--ignored で実行する"]
+fn plan_and_copy_ten_thousand_small_files() {
+    use std::sync::atomic::AtomicBool;
+    use unnotator_extensions::asset_add::{AssetAdder, ConflictPolicy};
+
+    let t = TempDir::new();
+    let src = t.path().join("src");
+    let dest = t.path().join("dest");
+    std::fs::create_dir_all(&dest).unwrap();
+    make_source_tree(&src, 10_000, 100);
+    let cancel = AtomicBool::new(false);
+
+    let mut adder = AssetAdder::new(&dest, ConflictPolicy::Rename).unwrap();
+    let started = Instant::now();
+    let plan = adder.plan_folder(&src, Some("in"), &cancel).unwrap();
+    println!(
+        "012 下見（1 万ファイル・全部新規）: {} ms",
+        started.elapsed().as_millis()
+    );
+    assert_eq!(plan.new, 10_000);
+
+    let started = Instant::now();
+    let report = adder
+        .copy_folder(&src, Some("in"), &cancel, &mut |_| {})
+        .unwrap();
+    println!(
+        "012 コピー（1 万ファイル）: {} ms",
+        started.elapsed().as_millis()
+    );
+    assert_eq!(report.added, 10_000);
+
+    let started = Instant::now();
+    let again = adder.plan_folder(&src, Some("in"), &cancel).unwrap();
+    println!(
+        "012 下見（1 万ファイル・全部すでにある）: {} ms",
+        started.elapsed().as_millis()
+    );
+    assert_eq!(again.existing, 10_000);
+}

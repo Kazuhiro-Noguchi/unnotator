@@ -125,6 +125,8 @@ pub fn check_asset_relative(rel: &str) -> Result<(), PathReason> {
 
 pub struct AssetAdder {
     root: ScopedRoot,
+    /// 1 ファイルごとにディスクへ書き出し切る（fsync）。フォルダのコピーでは切る（数が多いと桁違いに遅いため。元のファイルは残る）。
+    durable: bool,
     policy: ConflictPolicy,
     bytes: u64,
     files: u64,
@@ -138,6 +140,7 @@ impl AssetAdder {
     pub fn new(root: &Path, policy: ConflictPolicy) -> Result<Self, TransferError> {
         Ok(Self {
             root: ScopedRoot::new(root)?,
+            durable: true,
             policy,
             bytes: 0,
             files: 0,
@@ -212,7 +215,8 @@ impl AssetAdder {
         let mut report = FolderReport::default();
         let mut files_done = 0u64;
         let mut bytes_done = 0u64;
-        self.walk_folder(
+        let durable = std::mem::replace(&mut self.durable, false);
+        let walked = self.walk_folder(
             src_dir,
             "",
             0,
@@ -222,7 +226,9 @@ impl AssetAdder {
             &mut report,
             &mut files_done,
             &mut bytes_done,
-        )?;
+        );
+        self.durable = durable;
+        walked?;
         Ok(report)
     }
 
@@ -549,7 +555,7 @@ impl AssetAdder {
         replace: bool,
     ) -> Result<u64, TransferError> {
         let mut written = 0u64;
-        let tmp = write_temp_with(target, |dst| {
+        let tmp = write_temp_with(target, self.durable, |dst| {
             let mut reader = fs::File::open(src)?;
             let mut buf = vec![0u8; CHUNK_BYTES];
             loop {
@@ -766,7 +772,7 @@ fn classify_target_file(
 }
 
 /// 同じフォルダの一時のファイルへ書いてから確定する。途中の状態が、アセットとして見えないようにする。
-fn write_temp_with<F>(target: &Path, write_fn: F) -> Result<PathBuf, TransferError>
+fn write_temp_with<F>(target: &Path, durable: bool, write_fn: F) -> Result<PathBuf, TransferError>
 where
     F: FnOnce(&mut fs::File) -> Result<(), TransferError>,
 {
@@ -781,7 +787,9 @@ where
         .write(true)
         .create_new(true)
         .open(&tmp)?;
-    let res = write_fn(&mut file).and_then(|()| file.sync_all().map_err(TransferError::from));
+    let res = write_fn(&mut file).and_then(|()| {
+        (if durable { file.sync_data() } else { Ok(()) }).map_err(TransferError::from)
+    });
     if let Err(e) = res {
         let _ = fs::remove_file(&tmp);
         return Err(e);
@@ -811,7 +819,7 @@ fn copy_file_fallback(tmp: &Path, target: &Path) -> Result<(), TransferError> {
             }
             dst.write_all(&buf[..n])?;
         }
-        dst.sync_all()
+        dst.sync_data()
     })();
     if let Err(e) = write_res {
         let _ = fs::remove_file(target);
@@ -842,11 +850,11 @@ fn finalize_replace(target: &Path, tmp: &Path) -> Result<(), TransferError> {
 }
 
 fn write_new(target: &Path, content: &[u8]) -> Result<(), TransferError> {
-    let tmp = write_temp_with(target, |f| Ok(f.write_all(content)?))?;
+    let tmp = write_temp_with(target, true, |f| Ok(f.write_all(content)?))?;
     finalize_new(target, &tmp)
 }
 
 fn write_replace(target: &Path, content: &[u8]) -> Result<(), TransferError> {
-    let tmp = write_temp_with(target, |f| Ok(f.write_all(content)?))?;
+    let tmp = write_temp_with(target, true, |f| Ok(f.write_all(content)?))?;
     finalize_replace(target, &tmp)
 }

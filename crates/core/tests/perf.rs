@@ -410,3 +410,72 @@ fn eight_concurrent_range_readers_do_not_stall_another_thread() {
     );
     assert!(worst < 50, "遅れ {worst} ms");
 }
+
+// ---- 012: アセットの追加（上書きの影響の集計） ----
+
+#[test]
+#[ignore = "性能の計測。--ignored で実行する"]
+fn overwrite_impact_for_a_thousand_paths_among_a_hundred_thousand_assets() {
+    let dir = TempDir::new();
+    ProjectStore::create(dir.path(), support::system_config(dir.path()))
+        .unwrap()
+        .close(None)
+        .unwrap();
+    {
+        let conn = Connection::open(db_path(&dir)).unwrap();
+        let tx = conn.unchecked_transaction().unwrap();
+        for i in 0..100_000 {
+            tx.execute(
+                "INSERT INTO assets (id, rel_path, file_size, mtime_ms, created_at, updated_at) \
+                 VALUES (?1, ?2, 0, 0, 0, 0)",
+                rusqlite::params![format!("a{i:06}"), format!("d{:03}/f{i:06}.bin", i % 100)],
+            )
+            .unwrap();
+            // 各アセットにアノテーション 1 件。2 件に 1 件の割合で関係とグループに入れる
+            tx.execute(
+                "INSERT INTO annotations (id, asset_id, type, selector_json, z_order, created_at, updated_at) \
+                 VALUES (?1, ?2, 'com.example.shape/shape', '{}', 0, 0, 0)",
+                rusqlite::params![format!("n{i:06}"), format!("a{i:06}")],
+            )
+            .unwrap();
+        }
+        for i in (0..100_000).step_by(2) {
+            let j = (i + 2) % 100_000;
+            tx.execute(
+                "INSERT INTO relations (id, type, from_id, to_id, created_at, updated_at) \
+                 VALUES (?1, 'com.example.shape/link', ?2, ?3, 0, 0)",
+                rusqlite::params![format!("r{i:06}"), format!("n{i:06}"), format!("n{j:06}")],
+            )
+            .unwrap();
+        }
+        for g in 0..10_000 {
+            tx.execute(
+                "INSERT INTO annotation_groups (id, type, created_at, updated_at) \
+                 VALUES (?1, 'com.example.shape/set', 0, 0)",
+                [format!("g{g:05}")],
+            )
+            .unwrap();
+            for k in 0..5 {
+                tx.execute(
+                    "INSERT INTO group_members (group_id, annotation_id, position) VALUES (?1, ?2, ?3)",
+                    rusqlite::params![format!("g{g:05}"), format!("n{:06}", g * 10 + k), k],
+                )
+                .unwrap();
+            }
+        }
+        tx.commit().unwrap();
+    }
+    let store = support::open_store(dir.path());
+    let paths: Vec<String> = (0..1_000)
+        .map(|i| format!("d{:03}/f{:06}.bin", (i * 7) % 100, i * 7))
+        .collect();
+    let started = Instant::now();
+    let impact = store.overwrite_impact(&paths).unwrap();
+    let taken = ms(started);
+    println!(
+        "012 上書きの影響（アセット 10 万件・1,000 パス）: {taken} ms（{} 件）",
+        impact.len()
+    );
+    assert_eq!(impact.len(), 1_000);
+    assert!(taken < 500, "1,000 パスの集計が遅い: {taken} ms");
+}

@@ -109,6 +109,9 @@ export const commands = {
 	assetGet: (assetId: string, options?: InvokeOptions) => __TAURI_INVOKE<AssetRow_Serialize | null>("asset_get", { assetId }, options),
 	assetScan: (scope: ScanScope | null, options?: InvokeOptions) => __TAURI_INVOKE<ScanSummary>("asset_scan", { scope }, options),
 	assetScanCancel: (options?: InvokeOptions) => __TAURI_INVOKE<void>("asset_scan_cancel", undefined, options),
+	assetAddPlan: (sources: string[], dest: string, options?: InvokeOptions) => __TAURI_INVOKE<AssetAddPlan>("asset_add_plan", { sources, dest }, options),
+	assetAddRun: (sources: string[], dest: string, conflict: AddConflict, confirmOverwrite: boolean, options?: InvokeOptions) => __TAURI_INVOKE<AssetAddDone_Serialize>("asset_add_run", { sources, dest, conflict, confirmOverwrite }, options),
+	assetAddCancel: (options?: InvokeOptions) => __TAURI_INVOKE<void>("asset_add_cancel", undefined, options),
 	assetRelinkCandidates: (assetId: string, options?: InvokeOptions) => __TAURI_INVOKE<RelinkCandidate[]>("asset_relink_candidates", { assetId }, options),
 	assetRelink: (assetId: string, rootKey: string, relPath: string, options?: InvokeOptions) => __TAURI_INVOKE<ChangeSet>("asset_relink", { assetId, rootKey, relPath }, options),
 	assetDelete: (assetId: string, options?: InvokeOptions) => __TAURI_INVOKE<ChangeSet>("asset_delete", { assetId }, options),
@@ -151,6 +154,7 @@ export const commands = {
 
 /** Events */
 export const events = {
+	assetAddProgressEvent: makeEvent<AssetAddProgressEvent, AssetAddProgressEvent>("asset-add-progress-event"),
 	assetsChanged: makeEvent<AssetsChanged, AssetsChanged>("assets-changed"),
 	extensionOutputEvent: makeEvent<ExtensionOutputEvent, ExtensionOutputEvent>("extension-output-event"),
 	extensionsChanged: makeEvent<ExtensionsChanged, ExtensionsChanged>("extensions-changed"),
@@ -166,6 +170,14 @@ export const events = {
 };
 
 /* Types */
+/**  同じ場所に違う中身があるときの扱い。 */
+export type AddConflict = "rename" | "skip" | "overwrite";
+
+export type AddRejected = {
+	path: string,
+	reason: string,
+};
+
 /**  続きの位置。直前のページの最後の行の `(z_order, id)`。 */
 export type AnnotationCursor = {
 	z_order: number,
@@ -239,6 +251,56 @@ export type AppInfo = {
 	version: string,
 };
 
+/**  実行の結果。 */
+export type AssetAddDone = AssetAddDone_Serialize | AssetAddDone_Deserialize;
+
+/**  実行の結果。 */
+export type AssetAddDone_Deserialize = {
+	added: number,
+	existing: number,
+	renamed: number,
+	skipped: number,
+	overwritten: number,
+	rejected: AddRejected[],
+	links_ignored: number,
+	/**  追加のあとの、取り込み先だけの走査の結果。 */
+	scan?: ScanSummary | null,
+};
+
+/**  実行の結果。 */
+export type AssetAddDone_Serialize = {
+	added: number,
+	existing: number,
+	renamed: number,
+	skipped: number,
+	overwritten: number,
+	rejected: AddRejected[],
+	links_ignored: number,
+	/**  追加のあとの、取り込み先だけの走査の結果。 */
+	scan: ScanSummary | null,
+};
+
+/**  確認画面に出す下見。 */
+export type AssetAddPlan = {
+	files: number,
+	bytes: number | null,
+	new: number,
+	existing: number,
+	/**  同じ場所に違う中身があるファイルの数。 */
+	conflicts: number,
+	/**  上書きで影響を受ける、登録済みアセットごとの記録の件数。 */
+	impact: AssetImpact[],
+	rejected: AddRejected[],
+	links_ignored: number,
+};
+
+/**  追加の進み具合の通知。 */
+export type AssetAddProgressEvent = {
+	files_done: number,
+	bytes_done: number | null,
+	current: string,
+};
+
 /**  一覧の続き。`(root_key, rel_path)` の順の、この行の次から。 */
 export type AssetCursor = {
 	root_key: string,
@@ -287,6 +349,17 @@ export type AssetFilter_Serialize = {
 	media_type: MediaFilter,
 	status: Status | null,
 	missing: boolean | null,
+};
+
+/**  上書きで失われる記録の件数（アセット 1 件ぶん）。アセットの追加の警告に使う。 */
+export type AssetImpact = {
+	asset_id: string,
+	rel_path: string,
+	annotations: number,
+	/**  このアセットのアノテーションを端に持つ関係（別のアセットとの関係も含む）。 */
+	relations: number,
+	/**  このアセットのアノテーションをメンバーに持つグループ。 */
+	groups: number,
 };
 
 export type AssetMiss = {

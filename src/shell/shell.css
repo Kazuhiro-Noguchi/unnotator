@@ -2143,14 +2143,24 @@ fieldset.ribbon-group {
 
 /* 検索欄 */
 .transfer-search {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 4px;
+}
+
+/* 虫眼鏡は、検索欄の中（左）に重ねる */
+.transfer-search-icon {
+  position: absolute;
+  inset-inline-start: 12px;
+  display: inline-flex;
+  color: var(--color-fg-muted);
+  pointer-events: none;
 }
 
 .transfer-search .transfer-filter {
   flex: 1;
   min-inline-size: 0;
+  padding-inline-start: 32px;
 }
 
 /* 検索ボックスは、角を丸く（楕円） */

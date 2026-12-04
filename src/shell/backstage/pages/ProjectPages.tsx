@@ -8,7 +8,6 @@ import { setBackstageOpen } from "../../ui-state";
 
 /** コマンドを実行するボタン。押せないときは、グレーアウトだけ（理由は出さない）。 */
 function CommandButton(props: { id: string }) {
-  const t = useT();
   const language = useLanguage();
   const state = fromContext(ctx, () => commands.availability(props.id)());
   const spec = () => commands.get(props.id);

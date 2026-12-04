@@ -226,15 +226,14 @@ describe("形式の一覧（FR-006・FR-007）", () => {
     expect(isSelected(all(".transfer-porter")[0])).toBe(true);
   });
 
-  it("一覧の行は、拡張機能の欄と同じく、アイコンとタイトル（説明なし）。カードではなく区切り線の行", () => {
+  it("一覧の行は、拡張機能の欄と同じ作り: 区切り線の行にタイトルだけ（カードではない・アイコンなし）", () => {
     setup([csv, folder]);
     const rows = all(".transfer-porter");
-    for (const row of rows) {
-      expect(row.querySelector(".extension-icon")).not.toBeNull();
-    }
     expect(rows.map((r) => r.textContent)).toEqual(["CSV", "Folder"]);
-    // 拡張機能の行（.extension-row）と同じ作りの外枠（li）に入る。
-    expect(rows[0]?.closest("li.transfer-row")).not.toBeNull();
+    for (const row of rows) {
+      expect(row.closest("li.transfer-row")).not.toBeNull();
+      expect(row.querySelector(".extension-icon")).toBeNull();
+    }
   });
 
   it("使えない形式はグレーアウトして押せない。理由の文言は出さない", () => {

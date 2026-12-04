@@ -130,17 +130,6 @@ describe("porter の一覧", () => {
     expect(entry?.title).toBe("<b>CSV</b>");
   });
 
-  it("拡張機能のアイコン（マニフェストの icon）を、行に持つ。無ければ null", async () => {
-    const t = setup([
-      ext("a", [csv()], { icon: "icons/a.svg" }),
-      ext("b", [csv()]),
-    ]);
-    await t.list.refresh();
-    const [withIcon, without] = t.entries();
-    expect(withIcon?.icon).toBe("icons/a.svg");
-    expect(without?.icon).toBeNull();
-  });
-
   it("書き出しは fs.export、取り込みは fs.import が無ければ usable = false（理由つき）", async () => {
     const t = setup(
       [ext("a", [csv(), csv({ kind: "import", id: "in" })])],

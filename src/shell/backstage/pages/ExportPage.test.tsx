@@ -218,6 +218,15 @@ describe("形式の一覧（FR-006・FR-007）", () => {
     expect(titles()).toEqual(["CSV", "Folder"]);
   });
 
+  it("検索欄の中に、虫眼鏡のマークがある（読み上げの対象にしない）", () => {
+    setup([csv, folder]);
+    const box = q(".transfer-search");
+    const icon = box?.querySelector(".transfer-search-icon svg");
+    expect(icon).not.toBeNull();
+    expect(icon?.getAttribute("aria-hidden")).toBe("true");
+    expect(box?.contains(q(".transfer-filter") as Node)).toBe(true);
+  });
+
   it("詳細検索は無い（検索欄だけ）", () => {
     setup([csv, folder]);
     expect(q(".transfer-advanced-toggle")).toBeNull();

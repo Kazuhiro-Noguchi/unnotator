@@ -23,4 +23,12 @@ describe("書き出し・取り込みの絞り込み欄と一覧の見た目", (
   it("一覧は枠が切れないよう、まわりに余白を持つ", () => {
     expect(rule(".transfer-list")).toMatch(/padding:\s*2px/);
   });
+
+  it("虫眼鏡は検索欄の中（左）に重ね、文字が重ならないよう左の余白を取る", () => {
+    expect(rule(".transfer-search")).toMatch(/position:\s*relative/);
+    expect(rule(".transfer-search-icon")).toMatch(/position:\s*absolute/);
+    expect(rule(".transfer-search .transfer-filter")).toMatch(
+      /padding-inline-start:\s*\d+px/,
+    );
+  });
 });

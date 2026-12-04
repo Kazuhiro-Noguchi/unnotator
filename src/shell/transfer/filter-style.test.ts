@@ -1,0 +1,26 @@
+import { describe, expect, it } from "vitest";
+import css from "../shell.css?raw";
+
+function rule(selector: string): string {
+  const escaped = selector.replace(/[.[\]:()"=]/g, "\\$&");
+  const match = css.match(new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`));
+  return match?.[1] ?? "";
+}
+
+// 形式の絞り込み欄は、拡張機能の検索欄と同じ高さ（上下の余白が小さい）にし、
+// 選択・フォーカスの枠が一覧の外へはみ出したり、切れたりしないようにする。
+describe("書き出し・取り込みの絞り込み欄と一覧の見た目", () => {
+  it("絞り込み欄は上下の余白が小さい（拡張機能の検索欄と同じ比率）", () => {
+    expect(rule(".transfer-filter")).toMatch(/padding-block:\s*(2|3|4)px/);
+  });
+
+  it("絞り込み欄のフォーカスの枠は内側に出す", () => {
+    expect(rule(".transfer-filter:focus-visible")).toMatch(
+      /outline-offset:\s*-2px/,
+    );
+  });
+
+  it("一覧は枠が切れないよう、まわりに余白を持つ", () => {
+    expect(rule(".transfer-list")).toMatch(/padding:\s*2px/);
+  });
+});

@@ -164,7 +164,10 @@ fn copy_file_different_content_follows_conflict_policy() {
         a.copy_file("a.png", &s_old, &cancel).unwrap();
         let out = a.copy_file("a.png", &s_new, &cancel).unwrap();
         assert_eq!(out, AddOutcome::Skipped("a.png".to_owned()));
-        assert_eq!(fs::read(t2.path().join("dest/a.png")).unwrap(), b"old-bytes");
+        assert_eq!(
+            fs::read(t2.path().join("dest/a.png")).unwrap(),
+            b"old-bytes"
+        );
         assert_eq!(names(&t2.path().join("dest")), vec!["a.png".to_owned()]);
     }
 
@@ -242,7 +245,10 @@ fn copy_file_rejects_symlink_source() {
     let cancel = AtomicBool::new(false);
     let err = a.copy_file("a.png", &link, &cancel).unwrap_err();
     assert_eq!(err.code(), "symlink_escape");
-    assert!(matches!(err, TransferError::Path(PathReason::SymlinkEscape)));
+    assert!(matches!(
+        err,
+        TransferError::Path(PathReason::SymlinkEscape)
+    ));
     assert!(names(&t.path().join("dest")).is_empty());
 }
 
@@ -313,9 +319,7 @@ fn copy_folder_counts_and_ignores_symlinks() {
 
     let mut a = adder(&t, ConflictPolicy::Rename);
     let cancel = AtomicBool::new(false);
-    let report = a
-        .copy_folder(&src, None, &cancel, &mut |_| {})
-        .unwrap();
+    let report = a.copy_folder(&src, None, &cancel, &mut |_| {}).unwrap();
 
     assert_eq!(report.added, 1);
     assert_eq!(report.links_ignored, 2);
@@ -338,9 +342,7 @@ fn copy_folder_rejects_invalid_names_non_fatally() {
 
     let mut a = adder(&t, ConflictPolicy::Rename);
     let cancel = AtomicBool::new(false);
-    let report = a
-        .copy_folder(&src, None, &cancel, &mut |_| {})
-        .unwrap();
+    let report = a.copy_folder(&src, None, &cancel, &mut |_| {}).unwrap();
 
     assert_eq!(report.added, 1);
     assert!(
@@ -379,9 +381,7 @@ fn copy_folder_rejects_entries_deeper_than_64() {
 
     let mut a = adder(&t, ConflictPolicy::Rename);
     let cancel = AtomicBool::new(false);
-    let report = a
-        .copy_folder(&src, None, &cancel, &mut |_| {})
-        .unwrap();
+    let report = a.copy_folder(&src, None, &cancel, &mut |_| {}).unwrap();
 
     assert_eq!(report.added, 1);
     assert!(
@@ -412,7 +412,10 @@ fn copy_folder_rejects_source_overlap_both_ways() {
             .copy_folder(&src_inside, None, &cancel, &mut |_| {})
             .unwrap_err();
         assert_eq!(err.code(), "source_overlap");
-        assert!(matches!(err, TransferError::Path(PathReason::SourceOverlap)));
+        assert!(matches!(
+            err,
+            TransferError::Path(PathReason::SourceOverlap)
+        ));
     }
 
     // dest が src_dir の中にある
@@ -428,7 +431,10 @@ fn copy_folder_rejects_source_overlap_both_ways() {
             .copy_folder(&src_parent, None, &cancel, &mut |_| {})
             .unwrap_err();
         assert_eq!(err.code(), "source_overlap");
-        assert!(matches!(err, TransferError::Path(PathReason::SourceOverlap)));
+        assert!(matches!(
+            err,
+            TransferError::Path(PathReason::SourceOverlap)
+        ));
     }
 }
 

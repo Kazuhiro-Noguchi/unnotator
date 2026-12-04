@@ -49,6 +49,8 @@ pub enum PathReason {
     InvalidChar,
     /// プロジェクトの内部の名前（`.unnotator`）。
     ReservedDir,
+    /// コピー元とコピー先のフォルダが重なっている。
+    SourceOverlap,
 }
 
 impl PathReason {
@@ -69,6 +71,7 @@ impl PathReason {
             Self::ControlChar => "control_char",
             Self::InvalidChar => "invalid_char",
             Self::ReservedDir => "reserved_dir",
+            Self::SourceOverlap => "source_overlap",
         }
     }
 }
@@ -89,6 +92,8 @@ pub enum TransferError {
     NothingWritten,
     #[error("セッション ID が不正です")]
     InvalidSession,
+    #[error("キャンセルされました")]
+    Cancelled,
 }
 
 impl TransferError {
@@ -101,6 +106,7 @@ impl TransferError {
             Self::Exists => "exists",
             Self::NothingWritten => "nothing_written",
             Self::InvalidSession => "invalid_session",
+            Self::Cancelled => "cancelled",
         }
     }
 }
@@ -199,7 +205,7 @@ pub fn ensure_within(root: &Path, path: &Path) -> Result<(), PathReason> {
     }
 }
 
-fn is_link(meta: &fs::Metadata) -> bool {
+pub(crate) fn is_link(meta: &fs::Metadata) -> bool {
     if meta.file_type().is_symlink() {
         return true;
     }

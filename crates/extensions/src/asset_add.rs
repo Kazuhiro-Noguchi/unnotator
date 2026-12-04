@@ -10,12 +10,18 @@
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::transfer::{
     MAX_EXPORT_BYTES, MAX_EXPORT_FILES, MAX_WRITE_BYTES, PathReason, ScopedRoot, TransferError,
-    check_relative,
+    check_relative, is_link,
 };
+
+/// ストリーミングの読み書き・比較に使うチャンクの大きさ（64 KiB）。
+const CHUNK_BYTES: usize = 64 * 1024;
+
+/// フォルダ取り込みで辿る深さの上限。
+const MAX_FOLDER_DEPTH: usize = 64;
 
 /// 連番を試す回数の上限（`a (2)` から）。
 const MAX_RENAME_TRIES: u32 = 10_000;
@@ -57,6 +63,28 @@ pub enum AddOutcome {
     },
     Skipped(String),
     Overwritten(String),
+}
+
+/// フォルダ取り込みの進捗（1 ファイル処理するごとに通知する）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopyProgress {
+    pub files_done: u64,
+    pub bytes_done: u64,
+    pub current: String,
+}
+
+/// フォルダ取り込みの結果。
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct FolderReport {
+    pub added: u64,
+    pub existing: u64,
+    pub renamed: u64,
+    pub skipped: u64,
+    pub overwritten: u64,
+    /// コピーしなかったもの（取り込み先からの相対 or 元の相対）と、理由コード。
+    pub rejected: Vec<(String, String)>,
+    /// 無視したシンボリックリンク（ファイル・フォルダ）の数。
+    pub links_ignored: u64,
 }
 
 /// 制御文字・Windows で使えない文字・`.unnotator` を含めて、相対パスを文字列だけで検査する。
@@ -133,6 +161,279 @@ impl AssetAdder {
             Err(error) => tracing::debug!(reason = %error.code(), "アセットの追加を拒否した"),
         }
         result
+    }
+
+    /// 取り込み先へ、`src`（利用者が選んだ実在するファイル）を `rel` としてコピーする。
+    pub fn copy_file(
+        &mut self,
+        rel: &str,
+        src: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<AddOutcome, TransferError> {
+        let result = self.copy_file_inner(rel, src, cancel);
+        match &result {
+            Ok((outcome, bytes)) => {
+                tracing::trace!(bytes = *bytes, ?outcome, "アセットをコピーした");
+            }
+            Err(error) => tracing::debug!(reason = %error.code(), "アセットのコピーを拒否した"),
+        }
+        result.map(|(outcome, _)| outcome)
+    }
+
+    /// `src_dir` の下の通常ファイルを、`dest_prefix`（省略可。取り込み先からの相対）の下へ、同じ相対パスでコピーする。
+    pub fn copy_folder(
+        &mut self,
+        src_dir: &Path,
+        dest_prefix: Option<&str>,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(CopyProgress),
+    ) -> Result<FolderReport, TransferError> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(TransferError::Cancelled);
+        }
+        let src_meta = fs::symlink_metadata(src_dir)?;
+        if is_link(&src_meta) {
+            return Err(TransferError::Path(PathReason::SymlinkEscape));
+        }
+        if !src_meta.is_dir() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "コピー元がフォルダではありません",
+            )
+            .into());
+        }
+        let src_canon = src_dir.canonicalize()?;
+        let dest_canon = self.root.root();
+        if src_canon.starts_with(dest_canon) || dest_canon.starts_with(&src_canon) {
+            return Err(TransferError::Path(PathReason::SourceOverlap));
+        }
+        if let Some(prefix) = dest_prefix {
+            check_asset_relative(prefix)?;
+            self.root.resolve(prefix)?;
+        }
+
+        let mut report = FolderReport::default();
+        let mut files_done = 0u64;
+        let mut bytes_done = 0u64;
+        self.walk_folder(
+            src_dir,
+            "",
+            0,
+            dest_prefix,
+            cancel,
+            progress,
+            &mut report,
+            &mut files_done,
+            &mut bytes_done,
+        )?;
+        Ok(report)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn walk_folder(
+        &mut self,
+        dir: &Path,
+        walk_rel: &str,
+        depth: usize,
+        dest_prefix: Option<&str>,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(CopyProgress),
+        report: &mut FolderReport,
+        files_done: &mut u64,
+        bytes_done: &mut u64,
+    ) -> Result<(), TransferError> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(TransferError::Cancelled);
+        }
+        let mut entries = Vec::new();
+        for res in fs::read_dir(dir)? {
+            entries.push(res?);
+        }
+        entries.sort_by_key(|e| e.file_name());
+
+        for entry in entries {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(TransferError::Cancelled);
+            }
+            let path = entry.path();
+            let meta = fs::symlink_metadata(&path)?;
+            if is_link(&meta) {
+                report.links_ignored += 1;
+                continue;
+            }
+            let name = match entry.file_name().into_string() {
+                Ok(s) => s,
+                Err(os) => {
+                    let entry_rel = join_rel(walk_rel, &os.to_string_lossy());
+                    let dest_rel = join_prefix(dest_prefix, &entry_rel);
+                    report
+                        .rejected
+                        .push((dest_rel, PathReason::InvalidChar.code().to_owned()));
+                    continue;
+                }
+            };
+            let entry_rel = join_rel(walk_rel, &name);
+            let dest_rel = join_prefix(dest_prefix, &entry_rel);
+            let next_depth = depth + 1;
+            if next_depth > MAX_FOLDER_DEPTH {
+                report
+                    .rejected
+                    .push((dest_rel, PathReason::TooLong.code().to_owned()));
+                continue;
+            }
+
+            if meta.is_dir() {
+                self.walk_folder(
+                    &path,
+                    &entry_rel,
+                    next_depth,
+                    dest_prefix,
+                    cancel,
+                    progress,
+                    report,
+                    files_done,
+                    bytes_done,
+                )?;
+            } else if meta.is_file() {
+                if let Err(reason) = check_asset_relative(&dest_rel) {
+                    report.rejected.push((dest_rel, reason.code().to_owned()));
+                    continue;
+                }
+                let (outcome, src_len) = self.copy_file_inner(&dest_rel, &path, cancel)?;
+                match outcome {
+                    AddOutcome::Added(_) => report.added += 1,
+                    AddOutcome::Existing(_) => report.existing += 1,
+                    AddOutcome::Renamed { .. } => report.renamed += 1,
+                    AddOutcome::Skipped(_) => report.skipped += 1,
+                    AddOutcome::Overwritten(_) => report.overwritten += 1,
+                }
+                *files_done += 1;
+                *bytes_done += src_len;
+                progress(CopyProgress {
+                    files_done: *files_done,
+                    bytes_done: *bytes_done,
+                    current: dest_rel,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn copy_file_inner(
+        &mut self,
+        rel: &str,
+        src: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<(AddOutcome, u64), TransferError> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(TransferError::Cancelled);
+        }
+        check_asset_relative(rel)?;
+        let target = self.root.resolve(rel)?;
+        let src_meta = fs::symlink_metadata(src)?;
+        if is_link(&src_meta) {
+            return Err(TransferError::Path(PathReason::SymlinkEscape));
+        }
+        if !src_meta.is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "コピー元が通常のファイルではありません",
+            )
+            .into());
+        }
+        let src_len = src_meta.len();
+        let outcome = match classify_target_file(&target, src, src_len, cancel)? {
+            Classification::Same => AddOutcome::Existing(rel.to_owned()),
+            Classification::New => {
+                self.reserve(src_len, true)?;
+                let written = self.stream_copy(&target, src, cancel, false)?;
+                self.commit(written, true);
+                AddOutcome::Added(rel.to_owned())
+            }
+            Classification::Different => match self.policy {
+                ConflictPolicy::Skip => AddOutcome::Skipped(rel.to_owned()),
+                ConflictPolicy::Overwrite => {
+                    self.reserve(src_len, false)?;
+                    let written = self.stream_copy(&target, src, cancel, true)?;
+                    self.commit(written, false);
+                    AddOutcome::Overwritten(rel.to_owned())
+                }
+                ConflictPolicy::Rename => self.copy_renamed(rel, src, src_len, cancel)?,
+            },
+        };
+        Ok((outcome, src_len))
+    }
+
+    fn copy_renamed(
+        &mut self,
+        rel: &str,
+        src: &Path,
+        src_len: u64,
+        cancel: &AtomicBool,
+    ) -> Result<AddOutcome, TransferError> {
+        for n in 2..=MAX_RENAME_TRIES {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(TransferError::Cancelled);
+            }
+            let candidate = numbered(rel, n);
+            check_asset_relative(&candidate)?;
+            let target = self.root.resolve(&candidate)?;
+            match classify_target_file(&target, src, src_len, cancel)? {
+                Classification::Same => return Ok(AddOutcome::Existing(candidate)),
+                Classification::New => {
+                    self.reserve(src_len, true)?;
+                    let written = self.stream_copy(&target, src, cancel, false)?;
+                    self.commit(written, true);
+                    return Ok(AddOutcome::Renamed {
+                        from: rel.to_owned(),
+                        to: candidate,
+                    });
+                }
+                Classification::Different => {}
+            }
+        }
+        Err(TransferError::LimitExceeded("連番の数"))
+    }
+
+    fn stream_copy(
+        &self,
+        target: &Path,
+        src: &Path,
+        cancel: &AtomicBool,
+        replace: bool,
+    ) -> Result<u64, TransferError> {
+        let mut written = 0u64;
+        let tmp = write_temp_with(target, |dst| {
+            let mut reader = fs::File::open(src)?;
+            let mut buf = vec![0u8; CHUNK_BYTES];
+            loop {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(TransferError::Cancelled);
+                }
+                let n = read_chunk(&mut reader, &mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                written = written.saturating_add(n as u64);
+                // ストリーミング中にコピー元が大きくなった場合にも上限を超えないようにする。
+                if self.bytes.saturating_add(written) > self.max_bytes {
+                    return Err(TransferError::LimitExceeded("追加全体の大きさ"));
+                }
+                dst.write_all(&buf[..n])?;
+            }
+            Ok(())
+        })?;
+
+        if cancel.load(Ordering::Relaxed) {
+            let _ = fs::remove_file(&tmp);
+            return Err(TransferError::Cancelled);
+        }
+        if replace {
+            finalize_replace(target, &tmp)?;
+        } else {
+            finalize_new(target, &tmp)?;
+        }
+        Ok(written)
     }
 
     fn write_inner(&mut self, rel: &str, content: &[u8]) -> Result<AddOutcome, TransferError> {
@@ -245,8 +546,84 @@ fn classify_target(target: &Path, content: &[u8]) -> Result<Classification, Tran
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+fn join_rel(base: &str, name: &str) -> String {
+    if base.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{base}/{name}")
+    }
+}
+
+fn join_prefix(prefix: Option<&str>, rel: &str) -> String {
+    match prefix {
+        Some(p) if !p.is_empty() => format!("{p}/{rel}"),
+        _ => rel.to_owned(),
+    }
+}
+
+fn read_chunk(file: &mut fs::File, buf: &mut [u8]) -> std::io::Result<usize> {
+    loop {
+        match file.read(buf) {
+            Ok(n) => return Ok(n),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+fn read_exact_or_eof(file: &mut fs::File, mut buf: &mut [u8]) -> std::io::Result<bool> {
+    while !buf.is_empty() {
+        let n = read_chunk(file, buf)?;
+        if n == 0 {
+            return Ok(false);
+        }
+        buf = &mut buf[n..];
+    }
+    Ok(true)
+}
+
+fn classify_target_file(
+    target: &Path,
+    src: &Path,
+    src_len: u64,
+    cancel: &AtomicBool,
+) -> Result<Classification, TransferError> {
+    let meta = match fs::symlink_metadata(target) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Classification::New),
+        Err(e) => return Err(e.into()),
+    };
+    if !meta.is_file() || meta.len() != src_len {
+        return Ok(Classification::Different);
+    }
+    let mut target_file = fs::File::open(target)?;
+    let mut src_file = fs::File::open(src)?;
+    let mut buf_t = vec![0u8; CHUNK_BYTES];
+    let mut buf_s = vec![0u8; CHUNK_BYTES];
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(TransferError::Cancelled);
+        }
+        let nt = read_chunk(&mut target_file, &mut buf_t)?;
+        if nt == 0 {
+            let ns = read_chunk(&mut src_file, &mut buf_s[..1])?;
+            return Ok(if ns == 0 {
+                Classification::Same
+            } else {
+                Classification::Different
+            });
+        }
+        if !read_exact_or_eof(&mut src_file, &mut buf_s[..nt])? || buf_t[..nt] != buf_s[..nt] {
+            return Ok(Classification::Different);
+        }
+    }
+}
+
 /// 同じフォルダの一時のファイルへ書いてから確定する。途中の状態が、アセットとして見えないようにする。
-fn write_temp(target: &Path, content: &[u8]) -> Result<PathBuf, TransferError> {
+fn write_temp_with<F>(target: &Path, write_fn: F) -> Result<PathBuf, TransferError>
+where
+    F: FnOnce(&mut fs::File) -> Result<(), TransferError>,
+{
     let parent = target.parent().ok_or(PathReason::OutsideRoot)?;
     fs::create_dir_all(parent)?;
     let tmp = parent.join(format!(
@@ -258,43 +635,72 @@ fn write_temp(target: &Path, content: &[u8]) -> Result<PathBuf, TransferError> {
         .write(true)
         .create_new(true)
         .open(&tmp)?;
-    if let Err(e) = file.write_all(content).and_then(|()| file.sync_all()) {
+    let res = write_fn(&mut file).and_then(|()| file.sync_all().map_err(TransferError::from));
+    if let Err(e) = res {
         let _ = fs::remove_file(&tmp);
-        return Err(e.into());
+        return Err(e);
     }
     Ok(tmp)
 }
 
+fn copy_file_fallback(tmp: &Path, target: &Path) -> Result<(), TransferError> {
+    let mut dst = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target)
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                TransferError::Exists
+            } else {
+                e.into()
+            }
+        })?;
+    let write_res = (|| -> std::io::Result<()> {
+        let mut src = fs::File::open(tmp)?;
+        let mut buf = vec![0u8; CHUNK_BYTES];
+        loop {
+            let n = read_chunk(&mut src, &mut buf)?;
+            if n == 0 {
+                break;
+            }
+            dst.write_all(&buf[..n])?;
+        }
+        dst.sync_all()
+    })();
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(target);
+        return Err(e.into());
+    }
+    Ok(())
+}
+
 /// 無いはずの場所へ足す。競合で先に作られていたら、上書きせずに失敗する。
-fn write_new(target: &Path, content: &[u8]) -> Result<(), TransferError> {
-    let tmp = write_temp(target, content)?;
-    let result = match fs::hard_link(&tmp, target) {
+fn finalize_new(target: &Path, tmp: &Path) -> Result<(), TransferError> {
+    let result = match fs::hard_link(tmp, target) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(TransferError::Exists),
-        // ハードリンクが使えない場所（exFAT など）。上書きしない作り方で、直接書く。
-        Err(_) => fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(target)
-            .and_then(|mut f| f.write_all(content).and_then(|()| f.sync_all()))
-            .map_err(|e| {
-                if e.kind() == std::io::ErrorKind::AlreadyExists {
-                    TransferError::Exists
-                } else {
-                    e.into()
-                }
-            }),
+        // ハードリンクが使えない場所（exFAT など）。上書きしない作り方で、一時ファイルから書く。
+        Err(_) => copy_file_fallback(tmp, target),
     };
-    let _ = fs::remove_file(&tmp);
+    let _ = fs::remove_file(tmp);
     result
 }
 
 /// 選ばれたときだけ、置き換える。
-fn write_replace(target: &Path, content: &[u8]) -> Result<(), TransferError> {
-    let tmp = write_temp(target, content)?;
-    if let Err(e) = fs::rename(&tmp, target) {
-        let _ = fs::remove_file(&tmp);
+fn finalize_replace(target: &Path, tmp: &Path) -> Result<(), TransferError> {
+    if let Err(e) = fs::rename(tmp, target) {
+        let _ = fs::remove_file(tmp);
         return Err(e.into());
     }
     Ok(())
+}
+
+fn write_new(target: &Path, content: &[u8]) -> Result<(), TransferError> {
+    let tmp = write_temp_with(target, |f| Ok(f.write_all(content)?))?;
+    finalize_new(target, &tmp)
+}
+
+fn write_replace(target: &Path, content: &[u8]) -> Result<(), TransferError> {
+    let tmp = write_temp_with(target, |f| Ok(f.write_all(content)?))?;
+    finalize_replace(target, &tmp)
 }

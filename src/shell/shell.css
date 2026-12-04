@@ -2203,6 +2203,10 @@ fieldset.ribbon-group {
   outline-offset: -2px;
 }
 
+.transfer-porter:hover:not(:disabled):not([aria-current="true"]) {
+  background: var(--state-hover);
+}
+
 .transfer-porter[aria-current="true"] {
   background: var(--color-selection);
   color: var(--color-on-selection);

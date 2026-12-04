@@ -34,7 +34,7 @@ function setup() {
     openSettings: vi.fn(),
     openAbout: vi.fn(),
     openSettingsPage: vi.fn(),
-    openBackstage: vi.fn(),
+    openTransfer: vi.fn(),
   };
   const handle = provideCoreHandlers({
     commands,
@@ -52,16 +52,16 @@ describe("コアの処理の結びつけ", () => {
     expect(problems).toEqual([]);
   });
 
-  it("書き出しは、プロジェクトを開いているときだけ、Backstage を書き出しのタブで開く", async () => {
+  it("書き出しは、プロジェクトを開いているときだけ、書き出しのダイアログを開く", async () => {
     const { commands, ctx, ui } = setup();
     expect((await commands.execute("core.project.export")).ok).toBe(false);
-    expect(ui.openBackstage).not.toHaveBeenCalled();
+    expect(ui.openTransfer).not.toHaveBeenCalled();
     ctx.set("projectOpen", true);
     expect((await commands.execute("core.project.export")).ok).toBe(true);
-    expect(ui.openBackstage).toHaveBeenCalledWith("export");
+    expect(ui.openTransfer).toHaveBeenCalledWith("export");
   });
 
-  it("取り込みは、プロジェクトを開いていて、取り込み中でないときだけ、Backstage を取り込みのタブで開く", async () => {
+  it("取り込みは、プロジェクトを開いていて、取り込み中でないときだけ、取り込みのダイアログを開く", async () => {
     const { commands, ctx, ui } = setup();
     expect((await commands.execute("core.project.import")).ok).toBe(false);
     ctx.set("projectOpen", true);
@@ -69,7 +69,7 @@ describe("コアの処理の結びつけ", () => {
     expect((await commands.execute("core.project.import")).ok).toBe(false);
     ctx.set("transferRunning", false);
     expect((await commands.execute("core.project.import")).ok).toBe(true);
-    expect(ui.openBackstage).toHaveBeenCalledWith("import");
+    expect(ui.openTransfer).toHaveBeenCalledWith("import");
   });
 
   it("元に戻す・やり直しは、条件が整うと実行される", async () => {

@@ -7,6 +7,7 @@ import {
   aboutOpen,
   backstageOpen,
   closeRequest,
+  closeTransferDialog,
   folderRequest,
   paletteOpen,
   schemaOpen,
@@ -16,6 +17,7 @@ import {
   setSchemaOpen,
   setSettingsOpen,
   settingsOpen,
+  transferDialog,
 } from "../ui-state";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ConsentDialog } from "./ConsentDialog";
@@ -24,6 +26,7 @@ import { Dialog } from "./Dialog";
 const Palette = lazy(() => import("./Palette"));
 const SettingsPage = lazy(() => import("./SettingsPage"));
 const Backstage = lazy(() => import("../backstage/Backstage"));
+const TransferDialog = lazy(() => import("../transfer/TransferDialog"));
 const SchemaDialog = lazy(() => import("./SchemaDialog"));
 
 function FolderDialog() {
@@ -143,6 +146,11 @@ export function Overlays() {
         </Show>
         <Show when={backstageOpen()}>
           <Backstage onClose={() => setBackstageOpen(false)} />
+        </Show>
+        <Show when={transferDialog()}>
+          {(kind) => (
+            <TransferDialog kind={kind()} onClose={closeTransferDialog} />
+          )}
         </Show>
         <Show when={schemaOpen()}>
           <SchemaDialog onClose={() => setSchemaOpen(false)} />

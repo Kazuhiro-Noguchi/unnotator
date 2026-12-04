@@ -93,11 +93,11 @@ import { createTrustStore } from "./shell/trust/store";
 import { TrustDialog } from "./shell/trust/TrustDialog";
 import {
   askCloseDecision,
+  closeTransferDialog,
   dialogFolderPicker,
-  openBackstage,
   openSettingsPage,
+  openTransferDialog,
   setAboutOpen,
-  setBackstageOpen,
   setPaletteOpen,
   setSettingsOpen,
 } from "./shell/ui-state";
@@ -194,7 +194,7 @@ provideCoreHandlers({
   openSettings: () => setSettingsOpen(true),
   openSettingsPage,
   openAbout: () => setAboutOpen(true),
-  openBackstage,
+  openTransfer: openTransferDialog,
 });
 provideExplorerCommands(commandRegistry, notify);
 provideLabelCommands(commandRegistry, notify);
@@ -290,11 +290,11 @@ const extensionsView = registerExtensionsView({
     subscribe: trustStore.subscribe,
   },
 });
-// Backstage の「書き出し」タブ（形式の一覧・実行・ダイアログ）。
+// 取り込み・書き出しのダイアログ（形式の一覧・実行・確認）。
 installTransferUi({
   port: extensionsPort,
   openExtensions: () => {
-    setBackstageOpen(false);
+    closeTransferDialog();
     layout.selectPrimarySidebarView("extensions");
   },
 });

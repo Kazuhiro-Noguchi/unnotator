@@ -1,12 +1,11 @@
-// コアが登録する Backstage の項目。new・open・save・saveAs は、押すとコマンドを実行する項目（ページを持たない）、
-// import・export は、選ぶとページを出すタブ。
+// コアが登録する Backstage の項目。new・open・save・saveAs は、押すとコマンドを実行する項目（ページを持たない）。
+// 取り込み・書き出しは、リボンのボタンから開くダイアログ（TransferDialog）。コアは page を登録しない。
 
-import { registerExportPage, registerImportPage } from "./index";
 import type { BackstageRegistry } from "./registry";
 
 const SOURCE = "core";
 
-/** コアの 6 項目を登録する。すでに登録してあれば、何もしない。 */
+/** コアの 4 項目を登録する。すでに登録してあれば、何もしない。 */
 export function registerCoreBackstage(registry: BackstageRegistry): void {
   if (registry.get("new") !== undefined) return;
   registry.register({
@@ -43,6 +42,4 @@ export function registerCoreBackstage(registry: BackstageRegistry): void {
     action: "core.project.saveAs",
     source: SOURCE,
   });
-  registerImportPage(registry, SOURCE);
-  registerExportPage(registry, SOURCE);
 }

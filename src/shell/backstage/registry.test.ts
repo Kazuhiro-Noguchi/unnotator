@@ -120,27 +120,25 @@ describe("実行項目（action）", () => {
   });
 });
 
-describe("コアのタブ", () => {
-  it("new・open・save・saveAs は実行項目、import・export はページを持つ", () => {
+describe("コアの項目", () => {
+  it("new・open・save・saveAs は、実行項目だけ（ページは登録しない。取り込み・書き出しはダイアログ）", () => {
     const { registry } = setup();
     registerCoreBackstage(registry);
     expect(
       Object.fromEntries(
-        registry
-          .list()
-          .map((e) => [e.page.id, e.page.action ?? typeof e.page.page]),
+        registry.list().map((e) => [e.page.id, e.page.action]),
       ),
     ).toEqual({
       new: "core.project.new",
       open: "core.project.open",
       save: "core.project.save",
       saveAs: "core.project.saveAs",
-      import: "function",
-      export: "function",
     });
+    expect(registry.get("import")).toBeUndefined();
+    expect(registry.get("export")).toBeUndefined();
   });
 
-  it("new・open・save・saveAs(0〜3)・import(10)・export(20) を、この並びで登録する", () => {
+  it("new・open・save・saveAs を、0〜3 の並びで登録する", () => {
     const { registry } = setup();
     registerCoreBackstage(registry);
     expect(registry.list().map((e) => [e.page.id, e.page.order])).toEqual([
@@ -148,12 +146,10 @@ describe("コアのタブ", () => {
       ["open", 1],
       ["save", 2],
       ["saveAs", 3],
-      ["import", 10],
-      ["export", 20],
     ]);
   });
 
-  it("import・export は、プロジェクトを開いているときだけ有効。new・open はいつでも、save・saveAs・import・export は、プロジェクトを開いているときだけ", () => {
+  it("new・open はいつでも、save・saveAs は、プロジェクトを開いているときだけ有効", () => {
     const { registry, ctx } = setup();
     registerCoreBackstage(registry);
     const enabled = () =>
@@ -163,8 +159,6 @@ describe("コアのタブ", () => {
       open: true,
       save: false,
       saveAs: false,
-      import: false,
-      export: false,
     });
     ctx.set("projectOpen", true);
     expect(enabled()).toEqual({
@@ -172,8 +166,6 @@ describe("コアのタブ", () => {
       open: true,
       save: true,
       saveAs: true,
-      import: true,
-      export: true,
     });
   });
 
@@ -181,10 +173,10 @@ describe("コアのタブ", () => {
     const { registry } = setup();
     registerCoreBackstage(registry);
     registerCoreBackstage(registry);
-    expect(registry.list()).toHaveLength(6);
+    expect(registry.list()).toHaveLength(4);
   });
 
-  it("コアのタブの後ろへ、別のタブを足せる", () => {
+  it("コアの項目の後ろへ、別の項目を足せる", () => {
     const { registry } = setup();
     registerCoreBackstage(registry);
     registry.register(page("theme", { order: 30 }));
@@ -193,8 +185,6 @@ describe("コアのタブ", () => {
       "open",
       "save",
       "saveAs",
-      "import",
-      "export",
       "theme",
     ]);
   });

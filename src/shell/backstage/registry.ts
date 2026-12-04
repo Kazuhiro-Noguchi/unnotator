@@ -1,19 +1,19 @@
-// Backstage（ファイルタブ）のタブの差し込み口（specs/012-import-export/research.md R7）。
+// Backstage（ファイルタブ）の項目の差し込み口（specs/012-import-export/research.md R7）。
 //
-// 【使い方（014 のテーマの一覧など、あとから別の機能がタブを足すとき）】
+// 【使い方（014 のテーマの一覧など、あとから別の機能が項目を足すとき）】
 // シェルの TS コードから、`services.ts` の `backstage`（この登録簿の実体）に `register` を呼ぶ。コアの変更は要らない。
 //
 //   const handle = backstage.register({
-//     id: "themes",                          // 一意。コアの `new`・`open`・`save`・`saveAs`・`import`・`export` と重ねない（重なると例外）
+//     id: "themes",                          // 一意。コアの `new`・`open`・`save`・`saveAs` と重ねない（重なると例外）
 //     title: { key: "themes.title" },        // `Title`: 辞書のキー、または { ja, en }
 //     icon: "$(paintcan)",                   // `$(name)` またはアイコンの相対パス
-//     order: 30,                             // 小さいものが先。コアは new=0・open=1・save=2・saveAs=3・import=10・export=20。同じ値は登録順
-//                                            // 左の列に、実行項目もタブも、この順で並ぶ（右の列は「最近開いたプロジェクト」で固定）
-//     when: "projectOpen",                   // 省略 = いつでも。偽のあいだは、押せない状態で出す（FR-004）
-//     reason: { key: "<自分の文言のキー>" }, // `when` が偽のときに、タブへ出す理由（省略 = 出さない。グレーアウトだけ）
-//     page: () => <ThemesPage />,            // 選ばれたときに描く。実行ごとに作り直される（`action` とは、どちらか一方だけ）
+//     order: 30,                             // 小さいものが先。コアは new=0・open=1・save=2・saveAs=3。同じ値は登録順
+//                                            // 実行項目（`action`）は左の列にこの順で並ぶ。`page` は右の列の、最近開いたプロジェクトの上に描く
+//     when: "projectOpen",                   // 省略 = いつでも。偽のあいだは、実行項目は押せない状態で出す（`page` は出さない）
+//     reason: { key: "<自分の文言のキー>" }, // `when` が偽のときに、項目へ出す理由（省略 = 出さない。グレーアウトだけ）
+//     page: () => <ThemesPage />,            // 右の列に描く（`action` とは、どちらか一方だけ。コアは登録しない）
 //     // 「押すとコマンドを実行して Backstage を閉じる」項目にするなら、`page` の代わりに `action: "<コマンドの ID>"` を書く
-//     // （コアの new・open・save・saveAs がそれ。ページを持たない。無効のときはグレーアウトだけ）
+//     // （コアの new・open・save・saveAs がそれ。無効のときはグレーアウトだけ）
 //     source: "014-theme",                   // 登録した機能の名前。`unregister(source)` でまとめて外せる
 //   });
 //   handle.dispose();                        // 1 つだけ外す（登録した本人のものだけ）
@@ -24,20 +24,20 @@
 //
 // 【マニフェストからは足せない】
 // この登録簿に足せるのは、シェルの TS コードだけ。拡張機能（`manifest.json` の `contributes`）からは、
-// Backstage のタブを足せない。足せるようにするには、マニフェストの契約（スキーマ。契約のファイル）の変更が要る
+// Backstage の項目を足せない。足せるようにするには、マニフェストの契約（スキーマ。契約のファイル）の変更が要る
 // （契約の変更は、人の判断）。012 では契約を変えないので、拡張機能向けの口は無い。
 // 拡張機能が Backstage に関われるのは、マニフェストの `exporters` / `importers` で宣言した形式として、
-// 「書き出し」「取り込み」のタブの一覧に並ぶことだけ。
+// 「エクスポート」「インポート」のダイアログの形式の一覧に並ぶことだけ。
 import type { JSX } from "solid-js";
 import type { Context, Disposable, ProblemSink, Title } from "../types";
 import { createWhen } from "../when/parse";
 
 /**
  * 左の列の項目 1 つの宣言。使い方は、ファイルの先頭のコメントを見る。
- * `page`（選ぶとページを出すタブ）か `action`（押すとコマンドを実行する項目）の、どちらか一方を持つ。
+ * `page`（右の列に描くページ）か `action`（押すとコマンドを実行する項目）の、どちらか一方を持つ。
  */
 export interface BackstagePage {
-  /** 一意。コアは `new`・`open`・`save`・`saveAs`（実行項目）・`import`・`export`（タブ）。 */
+  /** 一意。コアは `new`・`open`・`save`・`saveAs`（実行項目）。 */
   id: string;
   title: Title;
   /** `$(name)` またはアイコンの相対パス。 */
@@ -48,7 +48,7 @@ export interface BackstagePage {
   when?: string;
   /** `when` が偽のときに、タブの近くへ出す理由。 */
   reason?: Title;
-  /** タブ。選ばれたときに、中央へ描く。 */
+  /** ページ。右の列に描く（`when` が偽のあいだは出さない）。 */
   page?: () => JSX.Element;
   /** 実行項目。押すと、このコマンドを実行して Backstage を閉じる。 */
   action?: string;
@@ -72,16 +72,16 @@ export function createBackstageRegistry(ctx: Context, report: ProblemSink) {
 
   return {
     /**
-     * タブを足す。シェルの TS コード専用（マニフェストからは呼べない）。同じ `id` は例外で拒否する
+     * 項目を足す。シェルの TS コード専用（マニフェストからは呼べない）。同じ `id` は例外で拒否する
      * （先に登録したものを壊さない）。戻り値の `dispose` で外す。
      */
     register(page: BackstagePage): Disposable {
       if (pages.has(page.id)) {
-        throw new Error(`backstage page "${page.id}" is already registered`);
+        throw new Error(`backstage item "${page.id}" is already registered`);
       }
       if ((page.page === undefined) === (page.action === undefined)) {
         throw new Error(
-          `backstage page "${page.id}" needs exactly one of "page" and "action"`,
+          `backstage item "${page.id}" needs exactly one of "page" and "action"`,
         );
       }
       pages.set(page.id, page);
@@ -96,7 +96,7 @@ export function createBackstageRegistry(ctx: Context, report: ProblemSink) {
         },
       };
     },
-    /** `source` が同じタブを、まとめて外す。 */
+    /** `source` が同じ項目を、まとめて外す。 */
     unregister(source: string): void {
       for (const [id, page] of pages) {
         if (page.source === source) {

@@ -1,4 +1,4 @@
-// 重ねて出す部品（パレット・設定・バージョン情報・Backstage・フォルダの入力）の開閉の状態。
+// 重ねて出す部品（パレット・設定・バージョン情報・Backstage・取り込み／書き出し・フォルダの入力）の開閉の状態。
 import { createSignal } from "solid-js";
 
 export const [paletteOpen, setPaletteOpen] = createSignal(false);
@@ -15,16 +15,18 @@ export function openSettingsPage(page: string): void {
 }
 export const [aboutOpen, setAboutOpen] = createSignal(false);
 export const [backstageOpen, setBackstageOpen] = createSignal(false);
-/**
- * Backstage で選んでいるタブの `id`（`BackstageRegistry` の `id`）。空 = 未選択
- * （Backstage が、選べる最初のタブを出す。選べるタブが無ければ、空の状態を出す）。
- */
-export const [backstagePage, setBackstagePage] = createSignal("");
 
-/** Backstage を開く。`page` を渡すと、そのタブへ移る（省略 = 未選択。選べる最初のタブが出る）。 */
-export function openBackstage(page = ""): void {
-  setBackstagePage(page);
-  setBackstageOpen(true);
+/** 取り込み・書き出しのダイアログ（リボンの「インポート」「エクスポート」から開く）。null = 閉じている。 */
+export const [transferDialog, setTransferDialog] = createSignal<
+  "import" | "export" | null
+>(null);
+
+export function openTransferDialog(kind: "import" | "export"): void {
+  setTransferDialog(kind);
+}
+
+export function closeTransferDialog(): void {
+  setTransferDialog(null);
 }
 export const [schemaOpen, setSchemaOpen] = createSignal(false);
 

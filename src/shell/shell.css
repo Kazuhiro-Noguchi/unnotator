@@ -756,7 +756,7 @@ fieldset.ribbon-group {
 
 .backstage {
   display: grid;
-  grid-template-columns: 220px 1fr 240px;
+  grid-template-columns: 220px 1fr;
   gap: 16px;
 }
 
@@ -766,11 +766,6 @@ fieldset.ribbon-group {
   gap: 2px;
 }
 
-.backstage-tab[aria-selected="true"] {
-  background: var(--state-selected, var(--state-hover));
-  font-weight: 600;
-}
-
 .backstage-reason {
   margin: 0 8px 4px;
   color: var(--color-fg-muted);
@@ -778,6 +773,9 @@ fieldset.ribbon-group {
 }
 
 .backstage-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
   min-width: 0;
 }
 
@@ -786,11 +784,6 @@ fieldset.ribbon-group {
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-}
-
-.backstage-empty {
-  margin: 0;
-  color: var(--color-fg-muted);
 }
 
 .backstage-entry {

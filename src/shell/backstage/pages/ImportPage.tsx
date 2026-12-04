@@ -172,6 +172,9 @@ export default function ImportPage(props: { deps: ImportPageDeps }) {
           </For>
         </div>
 
+        {/* 形式を選んでいなくても出す（閉じて開き直したダイアログでも、実行中の表示が見える） */}
+        <RunView runner={deps.runner} />
+
         <Show when={selected()} keyed>
           {(porter) => (
             <>
@@ -223,7 +226,6 @@ export default function ImportPage(props: { deps: ImportPageDeps }) {
                   disabled={active()}
                 />
               </Show>
-              <RunView runner={deps.runner} />
               <div class="transfer-actions">
                 <button
                   type="button"

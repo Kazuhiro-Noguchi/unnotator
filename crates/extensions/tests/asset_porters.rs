@@ -131,3 +131,19 @@ fn the_assets_write_permission_is_declarable() {
         .bytes();
     parse_manifest(&bytes).expect("assets.write を宣言できる");
 }
+
+#[test]
+fn the_example_extension_loads_as_an_asset_importer_needing_assets_write() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../scripts/fixtures/extensions/ext-porter-assets/unnotator-plugin.json"
+    ))
+    .unwrap();
+    let parsed = parse_manifest(text.as_bytes()).unwrap_or_else(|p| panic!("{p:?}"));
+    assert!(parsed.permissions.iter().any(|p| p == "assets.write"));
+    let ext = RawExtension::new(PathBuf::from("/ext"), Origin::Installed, parsed);
+    let porters = build(&[ext]).porters("com.unitos.ext-porter-assets", "en");
+    assert_eq!(porters.len(), 1);
+    assert_eq!(porters[0].kind, PorterKind::Import);
+    assert_eq!(porters[0].target, PorterTarget::Assets);
+}

@@ -1,0 +1,23 @@
+{
+  "id": "com.unitos.ext-porter-assets",
+  "version": "1.0.0",
+  "displayName": "porter 試験（アセットの追加）",
+  "publisher": "unitos",
+  "engines": {
+    "unnotator": "^0.0.1"
+  },
+  "main": "dist/index.js",
+  "activationEvents": ["onImport"],
+  "permissions": ["fs.import", "assets.write"],
+  "contributes": {
+    "importers": [
+      {
+        "id": "shout",
+        "title": "テキストを大文字にして追加する",
+        "kind": "assets",
+        "fileExtensions": [".txt"],
+        "output": "file"
+      }
+    ]
+  }
+}

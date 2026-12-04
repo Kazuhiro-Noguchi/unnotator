@@ -23,6 +23,7 @@ const DEFAULTS = {
   importStageAppend: async () => ({ staged: 0 }),
   importStageAbort: async () => {},
   importClose: async () => {},
+  importAssetsAttach: async () => {},
 } satisfies Partial<TransferPort>;
 
 const CALL_NAMES = [
@@ -39,6 +40,8 @@ const CALL_NAMES = [
   "importOpen",
   "importReadFile",
   "importClose",
+  "importAssetsAttach",
+  "importAssetsFinish",
 ] as const;
 
 /**

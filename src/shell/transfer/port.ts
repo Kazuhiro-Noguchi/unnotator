@@ -142,6 +142,15 @@ export type TransferPort = {
     relPath?: string,
   ): Promise<Uint8Array>;
   importClose(extId: string, session: string): Promise<void>;
+  // 拡張機能による「アセットの追加」（`assets.write`）。入力のセッションに、追加先と同名の扱いを結ぶ。
+  importAssetsAttach(
+    extId: string,
+    session: string,
+    dest: string,
+    conflict: AddConflict,
+  ): Promise<void>;
+  /** 書いたものだけを走査して登録し、件数を返す。 */
+  importAssetsFinish(extId: string, session: string): Promise<AssetAddDone>;
   // イベント
   onLock(handler: (event: TransferLockEvent) => void): Unlisten;
 };
@@ -190,6 +199,11 @@ export function createTransferPort(): TransferPort {
     importClose: async (extId, session) => {
       await commands.importClose(extId, session);
     },
+    importAssetsAttach: async (extId, session, dest, conflict) => {
+      await commands.importAssetsAttach(extId, session, dest, conflict);
+    },
+    importAssetsFinish: (extId, session) =>
+      commands.importAssetsFinish(extId, session),
     onLock: (handler) => {
       const off = events.transferLock.listen((event) =>
         handler({

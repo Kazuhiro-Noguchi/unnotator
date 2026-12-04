@@ -67,6 +67,7 @@ function setup(
   entries: PorterEntry[],
   overrides: Partial<ImportPageDeps> = {},
   report: RunReport | Promise<RunReport> = done,
+  target?: "annotations" | "assets",
 ) {
   let active = false;
   let run: TransferRun | null = null;
@@ -100,7 +101,10 @@ function setup(
     onReport: vi.fn(),
     ...overrides,
   };
-  dispose = render(() => <ImportPage deps={deps} />, document.body);
+  dispose = render(
+    () => <ImportPage deps={deps} target={target} />,
+    document.body,
+  );
   return {
     deps,
     startImport,
@@ -535,5 +539,104 @@ describe("形式ごとの設定（US3。FR-016〜FR-018）", () => {
     await tick();
     expect(t.startImport.mock.calls[0]?.[0].options).toEqual({ sep: ";" });
     expect(savedOptions.save).toHaveBeenCalledWith(csv.key, { sep: ";" });
+  });
+});
+
+// ---- 拡張機能が変換して追加する（kind: "assets"） ----
+
+const convert: PorterEntry = {
+  ...folder,
+  key: "com.example.d/convert",
+  extId: "com.example.d",
+  extName: "Delta",
+  title: "Convert",
+  target: "assets",
+};
+
+describe("変換して追加（target: assets）", () => {
+  it("この種類では、アセットの porter だけを一覧にする。アノテーションの porter は出さない", () => {
+    setup([csv, convert], {}, done, "assets");
+    const rows = all(".transfer-porter");
+    expect(rows.map((r) => r.textContent)).toEqual(["Convert"]);
+  });
+
+  it("アノテーションの種類では、アセットの porter を出さない", () => {
+    setup([csv, convert], {}, done, "annotations");
+    expect(all(".transfer-porter").map((r) => r.textContent)).toEqual(["CSV"]);
+  });
+
+  it("追加先（既定は空）と、同名の扱い（別名 / 追加しない。上書きは無い）を出す", () => {
+    setup([convert], {}, done, "assets");
+    expect(q<HTMLInputElement>(".import-assets-dest")?.value).toBe("");
+    const options = all<HTMLInputElement>(
+      'input[name="import-assets-conflict"]',
+    ).map((i) => i.value);
+    expect(options).toEqual(["rename", "skip"]);
+    expect(
+      q<HTMLInputElement>('input[name="import-assets-conflict"]:checked')
+        ?.value,
+    ).toBe("rename");
+  });
+
+  it("実行すると、target と追加先・同名の扱いを付けて渡す", async () => {
+    const { startImport } = setup([convert], {}, done, "assets");
+    type(location() as HTMLInputElement, "/in/raw");
+    type(
+      q<HTMLInputElement>(".import-assets-dest") as HTMLInputElement,
+      "photos",
+    );
+    q<HTMLInputElement>(
+      'input[name="import-assets-conflict"][value="skip"]',
+    )?.click();
+    run()?.click();
+    await tick();
+    expect(startImport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        porter: expect.objectContaining({
+          key: "com.example.d/convert",
+          target: "assets",
+        }),
+        location: "/in/raw",
+        assets: { dest: "photos", conflict: "skip" },
+      }),
+    );
+  });
+
+  it("アノテーションの取り込みの注意（編集できない・元に戻せる）は出さず、追加は元に戻せないと出す", () => {
+    setup([convert], {}, done, "assets");
+    const text = q(".transfer-settings")?.textContent ?? "";
+    expect(text).toContain("元に戻す");
+    expect(q(".transfer-undo-hint")).toBeNull();
+  });
+
+  it("結果に、追加の件数を出す", async () => {
+    setup(
+      [convert],
+      {},
+      {
+        ...done,
+        assets: {
+          added: 5,
+          existing: 1,
+          renamed: 2,
+          skipped: 0,
+          overwritten: 0,
+          rejected: [],
+          links_ignored: 0,
+          scan: null,
+        },
+      },
+      "assets",
+    );
+    type(location() as HTMLInputElement, "/in/raw");
+    run()?.click();
+    await tick();
+    const text = q(".transfer-result")?.textContent ?? "";
+    for (const n of ["5", "1", "2"]) expect(text).toContain(n);
+  });
+
+  it("porter が無いときは、案内を出す", () => {
+    setup([csv], {}, done, "assets");
+    expect(q(".transfer-empty")?.textContent).toContain("変換");
   });
 });

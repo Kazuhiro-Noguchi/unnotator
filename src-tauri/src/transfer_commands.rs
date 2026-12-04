@@ -888,10 +888,13 @@ pub mod ipc {
     #[specta::specta]
     pub fn import_close(
         state: tauri::State<'_, TransferState>,
+        sinks: tauri::State<'_, crate::asset_import_commands::AssetSinkState>,
         ext_id: String,
         session: String,
     ) -> Result<(), IpcError> {
-        state.import_close(&ext_id, &session)
+        state.import_close(&ext_id, &session)?;
+        sinks.discard(&ext_id, &session);
+        Ok(())
     }
 
     #[tauri::command(async)]

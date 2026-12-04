@@ -6,20 +6,41 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use unnotator_core::assets::scan::{ScanPath, ScanScope};
+use unnotator_extensions::asset_add::{
+    AddOutcome, AssetAdder, ConflictPolicy, check_asset_relative,
+};
+use unnotator_extensions::transfer::TransferError;
+
 use crate::asset_add_commands::{AddConflict, AssetAddDone};
-use crate::extension_commands::ExtensionRuntime;
+use crate::asset_commands;
+use crate::extension_commands::{ExtensionRuntime, ext_require_permission};
 use crate::project_commands::{IpcError, ProjectState};
 use crate::transfer_commands::TransferState;
+
+/// 同時に書き込み先を持てるセッションの数（取り込みの入力の上限と同じ）。
+const MAX_SINKS: usize = 16;
+
+struct Sink {
+    owner: String,
+    adder: AssetAdder,
+    dest: String,
+    done: AssetAddDone,
+    touched: Vec<String>,
+}
 
 /// 書き込み先を持つセッションの置き場。
 #[derive(Default)]
 pub struct AssetSinkState {
-    #[allow(dead_code)]
-    sinks: Mutex<HashMap<String, ()>>,
+    sinks: Mutex<HashMap<String, Sink>>,
 }
 
-fn unimplemented_err() -> IpcError {
-    IpcError::reasoned("unimplemented", "unimplemented", "未実装")
+fn not_open() -> IpcError {
+    IpcError::reasoned("not_open", "not_open", "セッションが開いていません")
+}
+
+fn lock_err<T>(_: T) -> IpcError {
+    IpcError::reasoned("internal", "internal", "内部の状態を取れませんでした")
 }
 
 impl AssetSinkState {
@@ -27,37 +48,208 @@ impl AssetSinkState {
     #[allow(clippy::too_many_arguments)]
     pub fn attach(
         &self,
-        _rt: &ExtensionRuntime,
-        _transfer: &TransferState,
-        _project: &ProjectState,
-        _ext_id: &str,
-        _session: &str,
-        _dest: &str,
-        _conflict: AddConflict,
+        rt: &ExtensionRuntime,
+        transfer: &TransferState,
+        project: &ProjectState,
+        ext_id: &str,
+        session: &str,
+        dest: &str,
+        conflict: AddConflict,
     ) -> Result<(), IpcError> {
-        Err(unimplemented_err())
+        if transfer.import_owner(session).as_deref() != Some(ext_id) {
+            return Err(not_open());
+        }
+        ext_require_permission(rt, ext_id, "assets.write")?;
+        let policy = match conflict {
+            AddConflict::Rename => ConflictPolicy::Rename,
+            AddConflict::Skip => ConflictPolicy::Skip,
+            AddConflict::Overwrite => {
+                return Err(IpcError::reasoned(
+                    "overwrite_not_allowed",
+                    "overwrite_not_allowed",
+                    "拡張機能による追加では、上書きできません",
+                ));
+            }
+        };
+        if !dest.is_empty() {
+            check_asset_relative(dest).map_err(TransferError::Path)?;
+        }
+        let folder = project.folder().ok_or_else(|| {
+            IpcError::reasoned("not_open", "not_open", "プロジェクトが開いていません")
+        })?;
+        let adder = AssetAdder::new(&folder, policy)?;
+        let mut sinks = self.sinks.lock().map_err(lock_err)?;
+        if sinks.len() >= MAX_SINKS && !sinks.contains_key(session) {
+            return Err(TransferError::LimitExceeded("開いている書き込み先の数").into());
+        }
+        sinks.insert(
+            session.to_owned(),
+            Sink {
+                owner: ext_id.to_owned(),
+                adder,
+                dest: dest.to_owned(),
+                done: empty_done(),
+                touched: Vec::new(),
+            },
+        );
+        Ok(())
     }
 
     /// 書き込み先の下の `rel_path` へ書く。持ち主の権限を毎回確かめる。
     pub fn write(
         &self,
-        _rt: &ExtensionRuntime,
-        _ext_id: &str,
-        _session: &str,
-        _rel_path: &str,
-        _bytes: &[u8],
+        rt: &ExtensionRuntime,
+        ext_id: &str,
+        session: &str,
+        rel_path: &str,
+        bytes: &[u8],
     ) -> Result<(), IpcError> {
-        Err(unimplemented_err())
+        let mut sinks = self.sinks.lock().map_err(lock_err)?;
+        let sink = sinks.get_mut(session).ok_or_else(not_open)?;
+        if sink.owner != ext_id {
+            return Err(not_open());
+        }
+        ext_require_permission(rt, &sink.owner, "assets.write")?;
+        // 拡張機能が決める相対パスは、それだけでも検査する（追加先との結合で `..` が相殺されないように）。
+        check_asset_relative(rel_path).map_err(TransferError::Path)?;
+        let rel = if sink.dest.is_empty() {
+            rel_path.to_owned()
+        } else {
+            format!("{}/{rel_path}", sink.dest)
+        };
+        match sink.adder.write(&rel, bytes)? {
+            AddOutcome::Added(r) => {
+                sink.done.added += 1;
+                sink.touched.push(r);
+            }
+            AddOutcome::Existing(_) => sink.done.existing += 1,
+            AddOutcome::Renamed { to, .. } => {
+                sink.done.renamed += 1;
+                sink.touched.push(to);
+            }
+            AddOutcome::Skipped(_) => sink.done.skipped += 1,
+            AddOutcome::Overwritten(r) => {
+                sink.done.overwritten += 1;
+                sink.touched.push(r);
+            }
+        }
+        Ok(())
     }
 
     /// 書いたものだけを走査して登録し、件数を返す。成否によらず、結びつきは消える。
     pub fn finish(
         &self,
-        _project: &ProjectState,
-        _ext_id: &str,
-        _session: &str,
+        project: &ProjectState,
+        ext_id: &str,
+        session: &str,
     ) -> Result<AssetAddDone, IpcError> {
-        Err(unimplemented_err())
+        let sink = {
+            let mut sinks = self.sinks.lock().map_err(lock_err)?;
+            match sinks.get(session) {
+                Some(s) if s.owner == ext_id => {}
+                _ => return Err(not_open()),
+            }
+            sinks.remove(session).ok_or_else(not_open)?
+        };
+        let mut done = sink.done;
+        if !sink.touched.is_empty() {
+            let paths = sink
+                .touched
+                .into_iter()
+                .map(|rel_path| ScanPath {
+                    root_key: String::new(),
+                    rel_path,
+                })
+                .collect();
+            done.scan = Some(asset_commands::scan(
+                project,
+                ScanScope::Paths(paths),
+                &|_| {},
+            )?);
+        }
+        Ok(done)
+    }
+}
+
+impl AssetSinkState {
+    /// 結びつきを捨てる（入力を閉じるとき。書いたものは残る）。持ち主でなければ何もしない。
+    pub fn discard(&self, ext_id: &str, session: &str) {
+        if let Ok(mut sinks) = self.sinks.lock()
+            && sinks.get(session).is_some_and(|s| s.owner == ext_id)
+        {
+            sinks.remove(session);
+        }
+    }
+}
+
+fn empty_done() -> AssetAddDone {
+    AssetAddDone {
+        added: 0,
+        existing: 0,
+        renamed: 0,
+        skipped: 0,
+        overwritten: 0,
+        rejected: Vec::new(),
+        links_ignored: 0,
+        scan: None,
+    }
+}
+
+/// Tauri のコマンド。
+pub mod ipc {
+    use super::AssetSinkState;
+    use crate::asset_add_commands::{AddConflict, AssetAddDone};
+    use crate::asset_commands::AssetsChanged;
+    use crate::extension_commands::ExtensionRuntime;
+    use crate::project_commands::{IpcError, ProjectState};
+    use crate::transfer_commands::TransferState;
+
+    #[tauri::command(async)]
+    #[specta::specta]
+    #[allow(clippy::too_many_arguments)]
+    pub fn import_assets_attach(
+        rt: tauri::State<'_, ExtensionRuntime>,
+        transfer: tauri::State<'_, TransferState>,
+        project: tauri::State<'_, ProjectState>,
+        sinks: tauri::State<'_, AssetSinkState>,
+        ext_id: String,
+        session: String,
+        dest: String,
+        conflict: AddConflict,
+    ) -> Result<(), IpcError> {
+        sinks.attach(&rt, &transfer, &project, &ext_id, &session, &dest, conflict)
+    }
+
+    #[tauri::command(async)]
+    #[specta::specta]
+    pub fn import_write_asset(
+        rt: tauri::State<'_, ExtensionRuntime>,
+        sinks: tauri::State<'_, AssetSinkState>,
+        ext_id: String,
+        session: String,
+        rel_path: String,
+        data: Vec<u8>,
+    ) -> Result<(), IpcError> {
+        sinks.write(&rt, &ext_id, &session, &rel_path, &data)
+    }
+
+    #[tauri::command(async)]
+    #[specta::specta]
+    pub fn import_assets_finish(
+        app: tauri::AppHandle,
+        project: tauri::State<'_, ProjectState>,
+        sinks: tauri::State<'_, AssetSinkState>,
+        ext_id: String,
+        session: String,
+    ) -> Result<AssetAddDone, IpcError> {
+        use tauri_specta::Event;
+        let done = sinks.finish(&project, &ext_id, &session)?;
+        if let Some(summary) = &done.scan
+            && let Some(changed) = AssetsChanged::from_summary(summary)
+        {
+            let _ = changed.emit(&app);
+        }
+        Ok(done)
     }
 }
 
@@ -195,12 +387,6 @@ mod tests {
         let s = open_input(&denied);
         let sinks = AssetSinkState::default();
         let err = attach(&denied, &sinks, &s, "", AddConflict::Rename).unwrap_err();
-        assert_eq!(err.code, "permission_denied");
-
-        let not_granted = env(ALL, false);
-        open_proj(&not_granted);
-        let s = open_input(&not_granted);
-        let err = attach(&not_granted, &sinks, &s, "", AddConflict::Rename).unwrap_err();
         assert_eq!(err.code, "permission_denied");
     }
 

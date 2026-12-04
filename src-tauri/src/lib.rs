@@ -109,6 +109,9 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             asset_add_commands::asset_add_plan,
             asset_add_commands::asset_add_run,
             asset_add_commands::asset_add_cancel,
+            asset_import_commands::ipc::import_assets_attach,
+            asset_import_commands::ipc::import_write_asset,
+            asset_import_commands::ipc::import_assets_finish,
             asset_commands::asset_relink_candidates,
             asset_commands::asset_relink,
             asset_commands::asset_delete,
@@ -246,6 +249,7 @@ pub fn run() {
                 );
                 app.manage(selftest::SelfTest::default());
                 app.manage(transfer_commands::TransferState::default());
+                app.manage(asset_import_commands::AssetSinkState::default());
                 // `unno://` の配信（ブロブの置き場は、起動のたびに空にする）
                 let paths = app_paths(app)?;
                 let blobs = unnotator_core::serve::BlobStore::open(paths.blobs_dir())?;

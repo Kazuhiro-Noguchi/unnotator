@@ -102,6 +102,8 @@ describe("部品の対応", () => {
     );
     const select = field("m")?.querySelector<HTMLSelectElement>("select");
     expect(select?.options.length).toBeGreaterThanOrEqual(6);
+    // テーマの色（ダークでも読める）を使う入力欄と同じ見た目。
+    expect(select?.classList.contains("palette-input")).toBe(true);
     input("change", select as Element, "e");
     expect(many.latest()).toEqual({ m: "e" });
   });

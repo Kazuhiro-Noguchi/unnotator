@@ -198,6 +198,8 @@ describe("形式の一覧（FR-006・FR-007）", () => {
     setup([csv, folder]);
     const filter = q<HTMLInputElement>(".transfer-filter");
     expect(filter).not.toBeNull();
+    // テーマの色（ダークでも読める）を使う入力欄と同じ見た目。
+    expect(filter?.classList.contains("palette-input")).toBe(true);
     expect(q(".transfer-list")?.contains(filter as Node)).toBe(true);
     const titles = () => all(".transfer-porter").map((r) => r.textContent);
     expect(titles()).toEqual(["CSV", "Folder"]);

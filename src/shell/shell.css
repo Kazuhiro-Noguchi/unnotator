@@ -2185,7 +2185,7 @@ fieldset.ribbon-group {
   overflow-wrap: anywhere;
 }
 
-.transfer-suggest-option:hover,
+/* 強調は選択の 1 つだけ（マウスを乗せると、その候補が選択になる） */
 .transfer-suggest-option[aria-selected="true"] {
   background: var(--color-selection);
   color: var(--color-on-selection);

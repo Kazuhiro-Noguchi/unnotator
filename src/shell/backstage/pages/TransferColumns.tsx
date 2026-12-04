@@ -134,6 +134,7 @@ export default function TransferColumns(props: TransferColumnsProps) {
                       role="option"
                       tabIndex={-1}
                       aria-selected={activeIndex() === index()}
+                      onPointerMove={() => setActiveIndex(index())}
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={() => choose(value)}
                     >

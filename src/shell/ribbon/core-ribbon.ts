@@ -101,9 +101,9 @@ export function coreRibbon(): RibbonTab[] {
       // プロジェクトの設定と、インポート・エクスポート（押すと取り込み・書き出しのダイアログが開く）。
       // 新規・開く・最近・名前をつけて保存は、ファイルタブ（Backstage）にある。
       group("home.project", "プロジェクト", "Project", 90, [
+        large("core.project.import"),
+        large("core.project.export"),
         large("core.project.settings"),
-        small("core.project.import"),
-        small("core.project.export"),
       ]),
     ]),
   ];

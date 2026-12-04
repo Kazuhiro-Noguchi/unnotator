@@ -523,6 +523,8 @@
   "problems.shell.unresponsive.body": "拡張機能が、決まった時間内に応答しませんでした。続くときは、出力を確かめてください。",
   "transfer.openExtensions": "拡張機能を開く",
   "transfer.export.formats": "書き出す形式",
+  "transfer.filter.placeholder": "形式を絞り込む",
+  "transfer.filter.none": "該当する形式がありません。",
   "transfer.export.run": "書き出す",
   "transfer.reason.running": "実行中のジョブがあります。",
   "transfer.reason.noSelection": "アセットを選んでいません。",

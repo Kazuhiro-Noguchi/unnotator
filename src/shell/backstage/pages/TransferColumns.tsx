@@ -1,6 +1,7 @@
 // 書き出し・取り込みの 2 列の骨組み: 左に形式の一覧（タイトルだけ）、右に選んだ形式の設定。
 // 実行中の表示（RunView）は選択に関係なく、右の上部に出す。拡張機能の文字はテキストとしてだけ出す。
-import { For, type JSX, Show } from "solid-js";
+import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
+import { useT } from "../../solid";
 import type { PorterEntry } from "../../transfer/porters";
 import RunView, { type RunViewProps } from "../RunView";
 
@@ -25,14 +26,36 @@ export function firstUsable(
   return entries.find((entry) => entry.usable.ok);
 }
 
+/** 絞り込み: タイトル・拡張機能名・拡張子のどれかに含まれる（大文字小文字は区別しない）。 */
+function matches(entry: PorterEntry, needle: string): boolean {
+  if (needle === "") return true;
+  return [entry.title, entry.extName, ...entry.fileExtensions].some((text) =>
+    text.toLowerCase().includes(needle),
+  );
+}
+
 export default function TransferColumns(props: TransferColumnsProps) {
+  const t = useT();
+  const [filter, setFilter] = createSignal("");
+  const visible = createMemo(() => {
+    const needle = filter().trim().toLowerCase();
+    return props.entries.filter((entry) => matches(entry, needle));
+  });
   return (
     <>
       <div class="transfer-columns">
         <div class="transfer-list">
           <h3>{props.heading}</h3>
+          <input
+            type="search"
+            class="transfer-filter"
+            placeholder={t("transfer.filter.placeholder")}
+            aria-label={t("transfer.filter.placeholder")}
+            value={filter()}
+            onInput={(event) => setFilter(event.currentTarget.value)}
+          />
           <div role="listbox" aria-label={props.heading}>
-            <For each={props.entries}>
+            <For each={visible()}>
               {(entry) => (
                 <button
                   type="button"
@@ -47,6 +70,9 @@ export default function TransferColumns(props: TransferColumnsProps) {
               )}
             </For>
           </div>
+          <Show when={visible().length === 0}>
+            <p class="transfer-filter-none">{t("transfer.filter.none")}</p>
+          </Show>
         </div>
         <div class="transfer-settings">
           {/* 形式を選んでいなくても出す（閉じて開き直したダイアログでも、実行中の表示が見える） */}

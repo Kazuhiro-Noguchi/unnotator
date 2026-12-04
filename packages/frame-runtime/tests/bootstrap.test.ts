@@ -465,6 +465,7 @@ describe("startFrame: 書き出し・取り込みの文脈", () => {
       "labelIds",
       "options",
       "progress",
+      "readAsset",
       "signal",
       "writeFile",
     ]);
@@ -529,6 +530,104 @@ describe("startFrame: 書き出し・取り込みの文脈", () => {
     });
     await s.settle();
     expect(signal?.aborted).toBe(true);
+  });
+});
+
+describe("startFrame: アセットの追加（readAsset・writeAsset）", () => {
+  const invokeMsg = (
+    id: number,
+    kind: string,
+    member: string,
+    ctx: object,
+  ) => ({
+    t: "call",
+    id,
+    m: "invoke",
+    a: { kind, localId: "frames", member, args: [ctx], withSignal: "tok" },
+  });
+
+  it("export: readAsset は export.readAsset を session つきで呼ぶ", async () => {
+    const s = setup(async () => ({
+      activate: (h: {
+        exporters: { register(id: string, impl: object): void };
+      }) => {
+        h.exporters.register("frames", {
+          export: async (ctx: {
+            readAsset(id: string): Promise<ArrayBuffer>;
+          }) => {
+            await ctx.readAsset("a1");
+            return { written: 1, skipped: [] };
+          },
+        });
+      },
+    }));
+    cleanups.push(s.close);
+    s.deliver(s.init);
+    await s.settle();
+    s.channel.port1.onmessage = (event) => {
+      const m = event.data as Sent;
+      s.received.push(m);
+      if (m.t === "req")
+        s.channel.port1.postMessage({ t: "res", id: m.id, ok: true, v: null });
+    };
+    s.channel.port1.postMessage(
+      invokeMsg(8, "exporters", "export", {
+        assetIds: ["a1"],
+        labelIds: null,
+        destination: "/out",
+        options: {},
+        session: "s3",
+      }),
+    );
+    await s.settle();
+    expect(s.received).toContainEqual(
+      expect.objectContaining({
+        t: "req",
+        m: "export.readAsset",
+        a: ["s3", "a1"],
+      }),
+    );
+  });
+
+  it("import: writeAsset は import.writeAsset を session と相対パスつきで呼ぶ（取り込み先は選べない）", async () => {
+    const s = setup(async () => ({
+      activate: (h: {
+        importers: { register(id: string, impl: object): void };
+      }) => {
+        h.importers.register("frames", {
+          import: async (ctx: {
+            writeAsset(p: string, d: string): Promise<void>;
+          }) => {
+            await ctx.writeAsset("frames/0001.png", "x");
+            return { created: 1, skipped: [] };
+          },
+        });
+      },
+    }));
+    cleanups.push(s.close);
+    s.deliver(s.init);
+    await s.settle();
+    s.channel.port1.onmessage = (event) => {
+      const m = event.data as Sent;
+      s.received.push(m);
+      if (m.t === "req")
+        s.channel.port1.postMessage({ t: "res", id: m.id, ok: true, v: null });
+    };
+    s.channel.port1.postMessage(
+      invokeMsg(9, "importers", "import", {
+        source: "/in",
+        options: {},
+        session: "s4",
+      }),
+    );
+    await s.settle();
+    expect(s.received).toContainEqual(
+      expect.objectContaining({
+        t: "req",
+        m: "import.writeAsset",
+        a: ["s4", "frames/0001.png", "x"],
+      }),
+    );
   });
 });
 

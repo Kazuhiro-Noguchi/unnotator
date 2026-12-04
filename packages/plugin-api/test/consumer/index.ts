@@ -2,8 +2,11 @@
 import {
   type ActivateFunction,
   API_VERSION,
+  type ExporterImpl,
   type ExtensionModule,
   type Host,
+  type ImportContext,
+  type ImporterImpl,
   type Remote,
   type SurfaceHost,
   type SurfaceModule,
@@ -69,3 +72,24 @@ export const noPython = (host: SurfaceHost) => host.python;
 
 // @ts-expect-error editors の register は Host から無くなった
 export const noEditorsRegister = (host: Host) => host.editors;
+
+// アセットの追加（012）: 書き出しはアセットの中身を読み、取り込みは取り込み先へファイルを書く。
+export const assetExporter: ExporterImpl = {
+  async export(ctx) {
+    const bytes: ArrayBuffer = await ctx.readAsset(ctx.assetIds[0] ?? "");
+    void bytes;
+    return { written: 1, skipped: [] };
+  },
+};
+
+export const assetImporter: ImporterImpl = {
+  async import(ctx) {
+    await ctx.writeAsset("frames/0001.png", new ArrayBuffer(0));
+    await ctx.writeAsset("frames/0002.txt", "text");
+    return { created: 2, skipped: [] };
+  },
+};
+
+// biome-ignore format: 次の行の @ts-expect-error を 1 行に保つ
+// @ts-expect-error writeAsset の相対パスは文字列
+export const badWriteAsset = (ctx: ImportContext) => ctx.writeAsset(1, "x");

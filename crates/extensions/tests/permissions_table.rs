@@ -48,6 +48,7 @@ const PERMISSIONS: &[&str] = &[
     "project.write",
     "fs.export",
     "fs.import",
+    "assets.write",
     "python.spawn",
     "network",
 ];
@@ -74,6 +75,7 @@ const METHODS: &[&str] = &[
     "commands.register",
     "context.set",
     "editors.register",
+    "export.readAsset",
     "export.writeFile",
     "exporters.register",
     "extension",
@@ -86,6 +88,7 @@ const METHODS: &[&str] = &[
     "i18n.locale",
     "i18n.t",
     "import.readFile",
+    "import.writeAsset",
     "importers.register",
     "items.register",
     "labels.active",
@@ -192,4 +195,12 @@ fn ext_ipc_commands_registered_in_the_app_are_fixed() {
     got.sort_unstable();
     got.dedup();
     assert_eq!(got, EXT_COMMANDS);
+}
+
+#[test]
+fn asset_transfer_methods_need_their_permissions() {
+    let table: serde_json::Value = serde_json::from_str(TABLE).expect("JSON");
+    // 書き出しで読むのは、すでにあるアセット（project.read）。取り込みでファイルを足すのは assets.write。
+    assert_eq!(table["methods"]["export.readAsset"], "project.read");
+    assert_eq!(table["methods"]["import.writeAsset"], "assets.write");
 }

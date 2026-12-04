@@ -11,6 +11,7 @@ import {
   type TransferLogFields,
 } from "./debug-log";
 import {
+  type AssetAddDone,
   parseTransferFailure,
   type TransferPort,
   type TransferScope,
@@ -61,6 +62,8 @@ export interface RunReport {
   count: number;
   skipped: RunSkipped[];
   failure?: RunFailure;
+  /** 拡張機能がアセットを追加したときの、追加の件数（登録できたときだけ）。 */
+  assets?: AssetAddDone;
 }
 
 export interface ExportRunRequest {
@@ -85,7 +88,11 @@ export interface ImportRunRequest {
     title: string;
     /** 入力元の形（ファイル / フォルダ）。 */
     input: "file" | "folder";
+    /** 省略 = アノテーション。`assets` ならアセットの追加（作業場は使わない）。 */
+    target?: "annotations" | "assets";
   };
+  /** `target: "assets"` のとき必須。追加先（プロジェクトのフォルダからの相対。空ならフォルダ直下）と、同名の扱い。 */
+  assets?: { dest: string; conflict: "rename" | "skip" };
   /** 入力元のファイル / フォルダ。 */
   location: string;
   options: Record<string, unknown>;
@@ -126,7 +133,7 @@ export interface TransferRunHost {
     localId: string;
     session: string;
     /** 取り込みの作業場（`import_stage_begin`）。実行中の書き込みは、ここへ溜まる。 */
-    stage: string;
+    stage?: string;
     source: string;
     options: Record<string, unknown>;
     signal: AbortSignal;
@@ -500,10 +507,118 @@ export function createTransferRunner(deps: TransferRunnerDeps): TransferRunner {
     }
   }
 
+  /** 拡張機能による「アセットの追加」。作業場は使わず、入力のセッションに追加先を結ぶ。書いたものは、失敗・中止でも登録する。 */
+  async function runAssetImport(
+    request: ImportRunRequest,
+    signal: AbortSignal,
+  ): Promise<RunReport> {
+    const { extId } = request.porter;
+    const localId = request.porter.key.slice(extId.length + 1);
+    const target = request.assets;
+    if (target === undefined) {
+      return finish({
+        outcome: "failed",
+        count: 0,
+        skipped: [],
+        failure: { code: "invalid_request", message: "no destination" },
+      });
+    }
+    let session: string | null = null;
+    let attached = false;
+    let fromHost = false;
+    let report: RunReport;
+    let assets: AssetAddDone | undefined;
+    try {
+      session = (
+        await deps.port.importOpen(
+          extId,
+          localId,
+          request.location,
+          request.porter.input,
+        )
+      ).session;
+      await deps.port.importAssetsAttach(
+        extId,
+        session,
+        target.dest,
+        target.conflict,
+      );
+      attached = true;
+      if (signal.aborted) throw new DOMException("aborted", "AbortError");
+      update({ phase: "running" });
+
+      fromHost = true;
+      const result = await callHost(
+        deps.host.runImport({
+          extId,
+          localId,
+          session,
+          source: request.location,
+          options: request.options,
+          signal,
+          onProgress,
+        }),
+      );
+      fromHost = false;
+      if (signal.aborted) throw new DOMException("aborted", "AbortError");
+      report = {
+        outcome: "done",
+        count: result.created,
+        skipped: mergeSkipped(result.skipped),
+      };
+    } catch (error) {
+      if (isUnresponsive(error)) {
+        report = { outcome: "aborted", count: 0, skipped: [] };
+      } else if (isAbort(error) || signal.aborted) {
+        report = { outcome: "cancelled", count: 0, skipped: [] };
+      } else if (fromHost) {
+        const text = error instanceof Error ? error.message : String(error);
+        report = {
+          outcome: "failed",
+          count: 0,
+          skipped: [],
+          failure: {
+            code: "extension_failed",
+            message: sanitizeText(text, FAILURE_MAX),
+          },
+        };
+      } else {
+        report = {
+          outcome: "failed",
+          count: 0,
+          skipped: [],
+          failure: failureOf(error, "failed"),
+        };
+      }
+    } finally {
+      // 書いたものは、失敗・中止でもファイルとして残っている。登録して、画面に出す。
+      if (session !== null && attached) {
+        update({ phase: "finalizing" });
+        try {
+          assets = await deps.port.importAssetsFinish(extId, session);
+        } catch {
+          log("cleanup_failed", { step: "import_assets_finish" });
+        }
+      }
+      if (session !== null) {
+        try {
+          await deps.port.importClose(extId, session);
+        } catch {
+          log("cleanup_failed", { step: "import_close" });
+        }
+      }
+    }
+    if (assets !== undefined) report = { ...report, assets };
+    return finish(report);
+  }
+
   async function runImport(
     request: ImportRunRequest,
     signal: AbortSignal,
   ): Promise<RunReport> {
+    if (request.porter.target === "assets") {
+      return runAssetImport(request, signal);
+    }
     const { extId } = request.porter;
     const localId = request.porter.key.slice(extId.length + 1);
     let stage: string | null = null;

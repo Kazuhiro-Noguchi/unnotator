@@ -136,10 +136,13 @@ describe("アセットを追加する取り込み", () => {
       host: {
         runImport: vi.fn(
           (r) =>
-            new Promise((_resolve, reject) => {
-              release = () => reject(new DOMException("aborted", "AbortError"));
-              r.signal.addEventListener("abort", () => release());
-            }),
+            new Promise<{ created: number; skipped: never[] }>(
+              (_resolve, reject) => {
+                release = () =>
+                  reject(new DOMException("aborted", "AbortError"));
+                r.signal.addEventListener("abort", () => release());
+              },
+            ),
         ),
       },
     });

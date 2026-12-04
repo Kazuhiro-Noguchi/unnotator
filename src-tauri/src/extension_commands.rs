@@ -1840,6 +1840,36 @@ pub fn blob_dir(serve: tauri::State<'_, ServeState>) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn porter_dto_carries_the_target_and_media_types() {
+        use unnotator_extensions::registry::{PorterInfo, PorterKind, PorterTarget};
+        let info = |target, media_types: Option<Vec<String>>| PorterInfo {
+            kind: PorterKind::Import,
+            id: "p".to_owned(),
+            title: "T".to_owned(),
+            file_extensions: vec![],
+            output: "folder".to_owned(),
+            target,
+            annotation_types: None,
+            media_types,
+            includes_relations: false,
+            includes_groups: false,
+            options_schema: None,
+        };
+        let assets = PorterDto::from(info(
+            PorterTarget::Assets,
+            Some(vec!["com.example.m/image".to_owned()]),
+        ));
+        assert_eq!(assets.target, "assets");
+        assert_eq!(
+            assets.media_types,
+            Some(vec!["com.example.m/image".to_owned()])
+        );
+        let annotations = PorterDto::from(info(PorterTarget::Annotations, None));
+        assert_eq!(annotations.target, "annotations");
+        assert_eq!(annotations.media_types, None);
+    }
+
     use super::*;
     use crate::asset_commands::{list as list_assets, scan};
     use crate::project_commands::{Hooks, open_project};

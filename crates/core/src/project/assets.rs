@@ -174,6 +174,14 @@ impl ProjectStore {
         })
     }
 
+    /// 同じパスへ別の内容を上書きすると影響を受ける記録の件数（読み取り）。アセットの追加の警告に使う。
+    pub fn overwrite_impact(
+        &self,
+        rel_paths: &[String],
+    ) -> Result<Vec<crate::assets::AssetImpact>, StoreError> {
+        assets::overwrite_impact(&self.conn, rel_paths)
+    }
+
     /// 記録のあるアイテム（状態・属性・アノテーションが付いたもの）の、キーと状態。
     /// 記録の無いアイテムは含まれない（未着手として扱う）。
     pub fn item_statuses(

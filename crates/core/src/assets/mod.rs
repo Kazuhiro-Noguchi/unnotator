@@ -104,6 +104,62 @@ fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AssetRow> {
     })
 }
 
+/// 上書きで失われる記録の件数（アセット 1 件ぶん）。アセットの追加の警告に使う。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct AssetImpact {
+    pub asset_id: String,
+    pub rel_path: String,
+    pub annotations: u32,
+    /// このアセットのアノテーションを端に持つ関係（別のアセットとの関係も含む）。
+    pub relations: u32,
+    /// このアセットのアノテーションをメンバーに持つグループ。
+    pub groups: u32,
+}
+
+/// プロジェクトのフォルダ（ルートキー `''`）の `rel_paths` に登録済みのアセットごとの件数。
+/// 未登録のパスは含めない。順序は引数の順（重複は最初だけ）。読み取りのみ。
+pub fn overwrite_impact(
+    conn: &Connection,
+    rel_paths: &[String],
+) -> Result<Vec<AssetImpact>, StoreError> {
+    let mut asset = conn.prepare("SELECT id FROM assets WHERE root_key = '' AND rel_path = ?1")?;
+    let mut annotations = conn.prepare("SELECT COUNT(*) FROM annotations WHERE asset_id = ?1")?;
+    let mut relations = conn.prepare(
+        "SELECT COUNT(*) FROM relations r WHERE \
+         EXISTS (SELECT 1 FROM annotations a WHERE a.id = r.from_id AND a.asset_id = ?1) \
+         OR EXISTS (SELECT 1 FROM annotations a WHERE a.id = r.to_id AND a.asset_id = ?1)",
+    )?;
+    let mut groups = conn.prepare(
+        "SELECT COUNT(DISTINCT m.group_id) FROM group_members m \
+         JOIN annotations a ON a.id = m.annotation_id WHERE a.asset_id = ?1",
+    )?;
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for rel_path in rel_paths {
+        if !seen.insert(rel_path.as_str()) {
+            continue;
+        }
+        let id: Option<String> = asset
+            .query_map([rel_path], |r| r.get(0))?
+            .next()
+            .transpose()?;
+        let Some(id) = id else { continue };
+        let count = |stmt: &mut rusqlite::Statement<'_>| -> Result<u32, StoreError> {
+            let n: i64 = stmt.query_row([&id], |r| r.get(0))?;
+            Ok(u32::try_from(n).unwrap_or(u32::MAX))
+        };
+        out.push(AssetImpact {
+            annotations: count(&mut annotations)?,
+            relations: count(&mut relations)?,
+            groups: count(&mut groups)?,
+            asset_id: id,
+            rel_path: rel_path.clone(),
+        });
+    }
+    Ok(out)
+}
+
 /// ID で 1 件読む。
 pub fn get_asset(conn: &Connection, id: &str) -> Result<Option<AssetRow>, StoreError> {
     let mut stmt = conn.prepare(&format!("SELECT {COLUMNS} FROM assets WHERE id = ?"))?;

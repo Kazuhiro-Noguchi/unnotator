@@ -241,7 +241,7 @@ describe("形式の一覧（FR-006・FR-007）", () => {
     expect(filter.getAttribute("list")).toBeNull();
     expect(document.querySelector("datalist")).toBeNull();
     expect(q(".transfer-suggest")).toBeNull();
-    type(filter, "a");
+    type(filter, "alp");
     const box = q(".transfer-suggest");
     expect(box).not.toBeNull();
     expect(box?.getAttribute("role")).toBe("listbox");
@@ -251,9 +251,15 @@ describe("形式の一覧（FR-006・FR-007）", () => {
     );
     // 形式名・拡張機能名・ID・拡張子のうち、入力を含むものを、重複なしで
     expect(values).toContain("Alpha");
-    expect(values).toContain("com.example.a");
     expect(values).not.toContain("Beta");
-    expect(new Set(values).size).toBe(values.length);
+    type(filter, "example.");
+    const ids = all(".transfer-suggest [role=option]").map(
+      (o) => o.textContent,
+    );
+    expect(ids).toEqual(
+      expect.arrayContaining(["com.example.a", "com.example.b"]),
+    );
+    expect(new Set(ids).size).toBe(ids.length);
   });
 
   it("候補を押すと、検索欄に入って絞り込まれ、一覧は閉じる", () => {

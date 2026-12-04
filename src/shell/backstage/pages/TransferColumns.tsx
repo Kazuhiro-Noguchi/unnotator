@@ -38,8 +38,6 @@ function matches(entry: PorterEntry, needle: string): boolean {
   ].some((text) => text.toLowerCase().includes(needle));
 }
 
-let suggestionSeq = 0;
-
 /** 重複なし・空なし・昇順の候補。 */
 function uniq(values: readonly string[]): string[] {
   return [...new Set(values.filter((v) => v !== ""))].sort((a, b) =>
@@ -47,18 +45,9 @@ function uniq(values: readonly string[]): string[] {
   );
 }
 
-function Suggestions(props: { id: string; values: readonly string[] }) {
-  return (
-    <datalist id={props.id}>
-      <For each={props.values}>{(value) => <option value={value} />}</For>
-    </datalist>
-  );
-}
-
 export default function TransferColumns(props: TransferColumnsProps) {
   const t = useT();
   const [filter, setFilter] = createSignal("");
-  const suggestionId = `transfer-suggest-${++suggestionSeq}`;
   const suggestions = createMemo(() =>
     uniq(
       props.entries.flatMap((e) => [
@@ -69,6 +58,44 @@ export default function TransferColumns(props: TransferColumnsProps) {
       ]),
     ),
   );
+  // 候補の一覧（自前。OS 標準の datalist はテーマの色・ホバーを付けられない）。
+  const [suggestOpen, setSuggestOpen] = createSignal(false);
+  const [activeIndex, setActiveIndex] = createSignal(-1);
+  const candidates = createMemo(() => {
+    const needle = filter().trim().toLowerCase();
+    if (needle === "") return [];
+    return suggestions()
+      .filter(
+        (v) => v.toLowerCase().includes(needle) && v.toLowerCase() !== needle,
+      )
+      .slice(0, 8);
+  });
+  const showSuggest = () => suggestOpen() && candidates().length > 0;
+  const choose = (value: string) => {
+    setFilter(value);
+    setSuggestOpen(false);
+    setActiveIndex(-1);
+  };
+  const onKeyDown = (event: KeyboardEvent) => {
+    const count = candidates().length;
+    if (event.key === "Escape" && showSuggest()) {
+      event.stopPropagation();
+      setSuggestOpen(false);
+      setActiveIndex(-1);
+    } else if (event.key === "ArrowDown" && count > 0) {
+      event.preventDefault();
+      setSuggestOpen(true);
+      setActiveIndex((activeIndex() + 1) % count);
+    } else if (event.key === "ArrowUp" && count > 0) {
+      event.preventDefault();
+      setSuggestOpen(true);
+      setActiveIndex((activeIndex() - 1 + count) % count);
+    } else if (event.key === "Enter" && showSuggest() && activeIndex() >= 0) {
+      event.preventDefault();
+      const value = candidates()[activeIndex()];
+      if (value !== undefined) choose(value);
+    }
+  };
   const visible = createMemo(() => {
     const needle = filter().trim().toLowerCase();
     return props.entries.filter((entry) => matches(entry, needle));
@@ -87,11 +114,35 @@ export default function TransferColumns(props: TransferColumnsProps) {
               class="palette-input transfer-filter"
               placeholder={t("transfer.filter.placeholder")}
               aria-label={t("transfer.filter.placeholder")}
-              list={`${suggestionId}-all`}
+              autocomplete="off"
               value={filter()}
-              onInput={(event) => setFilter(event.currentTarget.value)}
+              onInput={(event) => {
+                setFilter(event.currentTarget.value);
+                setSuggestOpen(true);
+                setActiveIndex(-1);
+              }}
+              onKeyDown={onKeyDown}
+              onBlur={() => setSuggestOpen(false)}
             />
-            <Suggestions id={`${suggestionId}-all`} values={suggestions()} />
+            <Show when={showSuggest()}>
+              <div class="transfer-suggest" role="listbox">
+                <For each={candidates()}>
+                  {(value, index) => (
+                    // biome-ignore lint/a11y/useKeyWithClickEvents: キーボードの操作は検索欄が受ける（矢印と Enter）
+                    <div
+                      class="transfer-suggest-option"
+                      role="option"
+                      tabIndex={-1}
+                      aria-selected={activeIndex() === index()}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => choose(value)}
+                    >
+                      {value}
+                    </div>
+                  )}
+                </For>
+              </div>
+            </Show>
           </div>
           <ul class="transfer-rows" aria-label={props.heading}>
             <For each={visible()}>

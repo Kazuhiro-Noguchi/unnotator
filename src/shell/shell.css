@@ -2163,6 +2163,34 @@ fieldset.ribbon-group {
   padding-inline-start: 32px;
 }
 
+/* 候補の一覧（自前）: テーマの色。ホバーとキーの選択に色を付ける */
+.transfer-suggest {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline: 0;
+  z-index: 5;
+  margin: 4px 0 0;
+  padding: 4px 0;
+  list-style: none;
+  background: var(--color-surface-high);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-2);
+}
+
+.transfer-suggest-option {
+  padding: 6px 12px;
+  color: var(--color-fg);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.transfer-suggest-option:hover,
+.transfer-suggest-option[aria-selected="true"] {
+  background: var(--color-selection);
+  color: var(--color-on-selection);
+}
+
 /* 検索ボックスは、角を丸く（楕円） */
 .transfer-filter {
   border-radius: var(--radius-full);

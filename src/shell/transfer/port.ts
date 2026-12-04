@@ -3,6 +3,9 @@
 
 import { commands, events } from "../../ipc";
 import type {
+  AddConflict,
+  AssetAddDone,
+  AssetAddPlan,
   ChangeSet,
   Command_Deserialize,
   ExportOutput,
@@ -12,7 +15,56 @@ import type {
   TypeCount,
 } from "../../ipc/bindings";
 
-export type { ChangeSet, ExportOutput, ImportInput, ResolvedScope, TypeCount };
+export type {
+  AddConflict,
+  AssetAddDone,
+  AssetAddPlan,
+  ChangeSet,
+  ExportOutput,
+  ImportInput,
+  ResolvedScope,
+  TypeCount,
+};
+
+/** アセットの追加の進み具合。 */
+export type AssetAddProgress = {
+  filesDone: number;
+  bytesDone: number;
+  current: string;
+};
+
+/** アセットの追加（本体の機能）。`dest` はプロジェクトのフォルダからの相対（空ならフォルダ直下）。 */
+export type AssetAddPort = {
+  plan(sources: string[], dest: string): Promise<AssetAddPlan>;
+  run(
+    sources: string[],
+    dest: string,
+    conflict: AddConflict,
+    confirmOverwrite: boolean,
+  ): Promise<AssetAddDone>;
+  cancel(): Promise<void>;
+  onProgress(handler: (progress: AssetAddProgress) => void): Unlisten;
+};
+
+/** 実体。IPC に結ぶ。 */
+export function createAssetAddPort(): AssetAddPort {
+  return {
+    plan: (sources, dest) => commands.assetAddPlan(sources, dest),
+    run: (sources, dest, conflict, confirmOverwrite) =>
+      commands.assetAddRun(sources, dest, conflict, confirmOverwrite),
+    cancel: () => commands.assetAddCancel(),
+    onProgress: (handler) => {
+      const off = events.assetAddProgressEvent.listen((event) =>
+        handler({
+          filesDone: event.payload.files_done,
+          bytesDone: event.payload.bytes_done ?? 0,
+          current: event.payload.current,
+        }),
+      );
+      return () => void off.then((fn) => fn());
+    },
+  };
+}
 
 /** 書き出しの対象（`transfer_resolve_scope` / `transfer_type_counts` の引数）。 */
 export type TransferScope = TransferScope_Deserialize;

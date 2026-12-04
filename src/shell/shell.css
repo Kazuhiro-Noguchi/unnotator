@@ -2141,6 +2141,50 @@ fieldset.ribbon-group {
   cursor: default;
 }
 
+/* 検索欄の右に、詳細検索のアイコン。開くと下に項目別の欄が伸びる */
+.transfer-search {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.transfer-search .transfer-filter {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.transfer-advanced-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-fg);
+  cursor: pointer;
+}
+
+.transfer-advanced-toggle[aria-expanded="true"] {
+  background: var(--color-selection);
+  color: var(--color-on-selection);
+}
+
+.transfer-advanced {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-block: 4px;
+}
+
+.transfer-advanced label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.9em;
+}
+
 /* 検索ボックスは、角を丸く（楕円） */
 .transfer-filter {
   border-radius: var(--radius-full);

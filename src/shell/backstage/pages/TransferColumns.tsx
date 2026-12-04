@@ -1,6 +1,7 @@
 // 書き出し・取り込みの 2 列の骨組み: 左に形式の一覧（タイトルだけ）、右に選んだ形式の設定。
 // 実行中の表示（RunView）は選択に関係なく、右の上部に出す。拡張機能の文字はテキストとしてだけ出す。
 import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
+import { Icon } from "../../Icon";
 import { useT } from "../../solid";
 import type { PorterEntry } from "../../transfer/porters";
 import RunView, { type RunViewProps } from "../RunView";
@@ -37,26 +38,89 @@ function matches(entry: PorterEntry, needle: string): boolean {
   ].some((text) => text.toLowerCase().includes(needle));
 }
 
+function includes(text: string, needle: string): boolean {
+  return needle === "" || text.toLowerCase().includes(needle);
+}
+
 export default function TransferColumns(props: TransferColumnsProps) {
   const t = useT();
   const [filter, setFilter] = createSignal("");
+  // 詳細検索: 項目ごとの欄。検索欄と、すべて併せて効く（AND）。
+  const [advanced, setAdvanced] = createSignal(false);
+  const [byTitle, setByTitle] = createSignal("");
+  const [byExtension, setByExtension] = createSignal("");
+  const [byFileExt, setByFileExt] = createSignal("");
   const visible = createMemo(() => {
     const needle = filter().trim().toLowerCase();
-    return props.entries.filter((entry) => matches(entry, needle));
+    const title = byTitle().trim().toLowerCase();
+    const extension = byExtension().trim().toLowerCase();
+    const fileExt = byFileExt().trim().toLowerCase();
+    return props.entries.filter(
+      (entry) =>
+        matches(entry, needle) &&
+        includes(entry.title, title) &&
+        (includes(entry.extName, extension) ||
+          includes(entry.extId, extension)) &&
+        (fileExt === "" ||
+          entry.fileExtensions.some((e) => includes(e, fileExt))),
+    );
   });
   return (
     <>
       <div class="transfer-columns">
         <div class="transfer-list">
           <h3>{props.heading}</h3>
-          <input
-            type="search"
-            class="palette-input transfer-filter"
-            placeholder={t("transfer.filter.placeholder")}
-            aria-label={t("transfer.filter.placeholder")}
-            value={filter()}
-            onInput={(event) => setFilter(event.currentTarget.value)}
-          />
+          <div class="transfer-search">
+            <input
+              type="search"
+              class="palette-input transfer-filter"
+              placeholder={t("transfer.filter.placeholder")}
+              aria-label={t("transfer.filter.placeholder")}
+              value={filter()}
+              onInput={(event) => setFilter(event.currentTarget.value)}
+            />
+            <button
+              type="button"
+              class="transfer-advanced-toggle"
+              aria-label={t("transfer.filter.advanced")}
+              title={t("transfer.filter.advanced")}
+              aria-expanded={advanced() ? "true" : "false"}
+              onClick={() => setAdvanced(!advanced())}
+            >
+              <Icon name="$(filter)" size={16} />
+            </button>
+          </div>
+          <Show when={advanced()}>
+            <div class="transfer-advanced">
+              <label>
+                <span>{t("transfer.filter.title")}</span>
+                <input
+                  type="search"
+                  class="palette-input transfer-filter"
+                  value={byTitle()}
+                  onInput={(event) => setByTitle(event.currentTarget.value)}
+                />
+              </label>
+              <label>
+                <span>{t("transfer.filter.extension")}</span>
+                <input
+                  type="search"
+                  class="palette-input transfer-filter"
+                  value={byExtension()}
+                  onInput={(event) => setByExtension(event.currentTarget.value)}
+                />
+              </label>
+              <label>
+                <span>{t("transfer.filter.fileExt")}</span>
+                <input
+                  type="search"
+                  class="palette-input transfer-filter"
+                  value={byFileExt()}
+                  onInput={(event) => setByFileExt(event.currentTarget.value)}
+                />
+              </label>
+            </div>
+          </Show>
           <ul class="transfer-rows" aria-label={props.heading}>
             <For each={visible()}>
               {(entry) => (

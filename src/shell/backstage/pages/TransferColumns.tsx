@@ -26,12 +26,15 @@ export function firstUsable(
   return entries.find((entry) => entry.usable.ok);
 }
 
-/** 絞り込み: タイトル・拡張機能名・拡張子のどれかに含まれる（大文字小文字は区別しない）。 */
+/** 絞り込み: タイトル・拡張機能名・拡張機能 ID・拡張子のどれかに含まれる（大文字小文字は区別しない）。 */
 function matches(entry: PorterEntry, needle: string): boolean {
   if (needle === "") return true;
-  return [entry.title, entry.extName, ...entry.fileExtensions].some((text) =>
-    text.toLowerCase().includes(needle),
-  );
+  return [
+    entry.title,
+    entry.extName,
+    entry.extId,
+    ...entry.fileExtensions,
+  ].some((text) => text.toLowerCase().includes(needle));
 }
 
 export default function TransferColumns(props: TransferColumnsProps) {

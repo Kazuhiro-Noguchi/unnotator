@@ -2111,6 +2111,14 @@ fieldset.ribbon-group {
   text-align: start;
   overflow-wrap: anywhere;
   border: 1px solid var(--color-border);
+  /* 形式のカードは、ほぼ四角 */
+  border-radius: var(--radius-xs);
+}
+
+/* 検索ボックスは、角を丸く（楕円） */
+.transfer-filter {
+  border-radius: var(--radius-full);
+  padding-inline: 14px;
 }
 
 .transfer-porter[aria-selected="true"] {

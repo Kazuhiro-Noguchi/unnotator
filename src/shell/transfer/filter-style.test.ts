@@ -44,4 +44,10 @@ describe("書き出し・取り込みの絞り込み欄と一覧の見た目", (
       /\.transfer-suggest-option\[aria-selected="true"\][^{]*\{[^}]*background:/,
     );
   });
+
+  it("形式の行にもホバーの色が付く（選択中・使えない行は除く）", () => {
+    expect(css).toMatch(
+      /\.transfer-porter:hover:not\(:disabled\)[^{]*\{[^}]*background:\s*var\(--state-hover\)/,
+    );
+  });
 });

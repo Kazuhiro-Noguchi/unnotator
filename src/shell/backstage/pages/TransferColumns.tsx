@@ -38,6 +38,23 @@ function matches(entry: PorterEntry, needle: string): boolean {
   ].some((text) => text.toLowerCase().includes(needle));
 }
 
+let suggestionSeq = 0;
+
+/** 重複なし・空なし・昇順の候補。 */
+function uniq(values: readonly string[]): string[] {
+  return [...new Set(values.filter((v) => v !== ""))].sort((a, b) =>
+    a.localeCompare(b),
+  );
+}
+
+function Suggestions(props: { id: string; values: readonly string[] }) {
+  return (
+    <datalist id={props.id}>
+      <For each={props.values}>{(value) => <option value={value} />}</For>
+    </datalist>
+  );
+}
+
 function includes(text: string, needle: string): boolean {
   return needle === "" || text.toLowerCase().includes(needle);
 }
@@ -50,6 +67,14 @@ export default function TransferColumns(props: TransferColumnsProps) {
   const [byTitle, setByTitle] = createSignal("");
   const [byExtension, setByExtension] = createSignal("");
   const [byFileExt, setByFileExt] = createSignal("");
+  const suggestionId = `transfer-suggest-${++suggestionSeq}`;
+  const titles = createMemo(() => uniq(props.entries.map((e) => e.title)));
+  const extensions = createMemo(() =>
+    uniq(props.entries.flatMap((e) => [e.extName, e.extId])),
+  );
+  const fileExts = createMemo(() =>
+    uniq(props.entries.flatMap((e) => e.fileExtensions)),
+  );
   const visible = createMemo(() => {
     const needle = filter().trim().toLowerCase();
     const title = byTitle().trim().toLowerCase();
@@ -76,8 +101,13 @@ export default function TransferColumns(props: TransferColumnsProps) {
               class="palette-input transfer-filter"
               placeholder={t("transfer.filter.placeholder")}
               aria-label={t("transfer.filter.placeholder")}
+              list={`${suggestionId}-all`}
               value={filter()}
               onInput={(event) => setFilter(event.currentTarget.value)}
+            />
+            <Suggestions
+              id={`${suggestionId}-all`}
+              values={uniq([...titles(), ...extensions(), ...fileExts()])}
             />
             <button
               type="button"
@@ -97,6 +127,7 @@ export default function TransferColumns(props: TransferColumnsProps) {
                 <input
                   type="search"
                   class="palette-input transfer-filter"
+                  list={`${suggestionId}-title`}
                   value={byTitle()}
                   onInput={(event) => setByTitle(event.currentTarget.value)}
                 />
@@ -106,6 +137,7 @@ export default function TransferColumns(props: TransferColumnsProps) {
                 <input
                   type="search"
                   class="palette-input transfer-filter"
+                  list={`${suggestionId}-ext`}
                   value={byExtension()}
                   onInput={(event) => setByExtension(event.currentTarget.value)}
                 />
@@ -115,10 +147,14 @@ export default function TransferColumns(props: TransferColumnsProps) {
                 <input
                   type="search"
                   class="palette-input transfer-filter"
+                  list={`${suggestionId}-fileext`}
                   value={byFileExt()}
                   onInput={(event) => setByFileExt(event.currentTarget.value)}
                 />
               </label>
+              <Suggestions id={`${suggestionId}-title`} values={titles()} />
+              <Suggestions id={`${suggestionId}-ext`} values={extensions()} />
+              <Suggestions id={`${suggestionId}-fileext`} values={fileExts()} />
             </div>
           </Show>
           <ul class="transfer-rows" aria-label={props.heading}>

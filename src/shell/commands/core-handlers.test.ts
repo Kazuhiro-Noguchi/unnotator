@@ -54,21 +54,21 @@ describe("コアの処理の結びつけ", () => {
 
   it("書き出しは、プロジェクトを開いているときだけ、書き出しのダイアログを開く", async () => {
     const { commands, ctx, ui } = setup();
-    expect((await commands.execute("core.project.export")).ok).toBe(false);
+    expect((await commands.execute("core.annotations.export")).ok).toBe(false);
     expect(ui.openTransfer).not.toHaveBeenCalled();
     ctx.set("projectOpen", true);
-    expect((await commands.execute("core.project.export")).ok).toBe(true);
+    expect((await commands.execute("core.annotations.export")).ok).toBe(true);
     expect(ui.openTransfer).toHaveBeenCalledWith("export");
   });
 
   it("取り込みは、プロジェクトを開いていて、取り込み中でないときだけ、取り込みのダイアログを開く", async () => {
     const { commands, ctx, ui } = setup();
-    expect((await commands.execute("core.project.import")).ok).toBe(false);
+    expect((await commands.execute("core.annotations.import")).ok).toBe(false);
     ctx.set("projectOpen", true);
     ctx.set("transferRunning", true);
-    expect((await commands.execute("core.project.import")).ok).toBe(false);
+    expect((await commands.execute("core.annotations.import")).ok).toBe(false);
     ctx.set("transferRunning", false);
-    expect((await commands.execute("core.project.import")).ok).toBe(true);
+    expect((await commands.execute("core.annotations.import")).ok).toBe(true);
     expect(ui.openTransfer).toHaveBeenCalledWith("import");
   });
 

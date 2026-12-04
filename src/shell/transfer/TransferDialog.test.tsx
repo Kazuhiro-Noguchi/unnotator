@@ -76,8 +76,8 @@ describe("TransferDialog", () => {
   });
 
   it.each([
-    ["import", "インポート"],
-    ["export", "エクスポート"],
+    ["import", "アノテーションのインポート"],
+    ["export", "アノテーションのエクスポート"],
   ] as const)(
     "%s は、見出しつきのダイアログに、渡された部品のページを出す",
     (kind, title) => {

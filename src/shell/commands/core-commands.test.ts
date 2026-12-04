@@ -18,8 +18,8 @@ const EXPECTED_IDS = [
   "core.project.new",
   "core.project.openRecent",
   "core.project.saveAs",
-  "core.project.import",
-  "core.project.export",
+  "core.annotations.import",
+  "core.annotations.export",
   "core.app.settings",
   "core.app.about",
   "core.palette.open",
@@ -177,7 +177,7 @@ describe("コアのコマンドの一覧", () => {
       "core.project.open",
       "core.project.new",
       "core.project.openRecent",
-      "core.project.import",
+      "core.annotations.import",
       "core.edit.delete",
       "core.status.markDone",
       "core.label.pick1",
@@ -187,7 +187,7 @@ describe("コアのコマンドの一覧", () => {
     ctx.set("transferRunning", true);
     for (const id of blocked) expect(enabled(id), id).toBe(false);
     for (const id of [
-      "core.project.export",
+      "core.annotations.export",
       "core.nav.prev",
       "core.app.settings",
     ])
@@ -271,5 +271,25 @@ describe("コアの既定のキー", () => {
 
   it("コマンドの表示名の鍵が、日英にそろっている", () => {
     expect(Object.keys(en).sort()).toEqual(Object.keys(ja).sort());
+  });
+});
+
+describe("アノテーションのインポート・エクスポートの名前", () => {
+  it("アセットのインポートと区別できるよう、名前に「アノテーション」を含む", () => {
+    const labels = Object.fromEntries(
+      CORE_COMMANDS.filter((c) => c.id.startsWith("core.annotations.")).map(
+        (c) => [c.id, [c.ja, c.en]],
+      ),
+    );
+    expect(labels).toEqual({
+      "core.annotations.import": [
+        "アノテーションのインポート",
+        "Import annotations",
+      ],
+      "core.annotations.export": [
+        "アノテーションのエクスポート",
+        "Export annotations",
+      ],
+    });
   });
 });

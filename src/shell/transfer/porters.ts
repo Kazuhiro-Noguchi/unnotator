@@ -11,6 +11,7 @@ const EXT_MAX = 32;
 const TYPE_MAX = 80;
 
 export type PorterKind = "export" | "import";
+export type PorterTarget = "annotations" | "assets";
 
 export type Usable = { ok: true } | { ok: false; reason: string };
 
@@ -24,6 +25,10 @@ export type PorterEntry = {
   title: string;
   fileExtensions: string[];
   output: "file" | "folder";
+  /** `annotations`（既定）または `assets`（アセットの追加）。 */
+  target: PorterTarget;
+  /** `target` が `assets` のときの媒体種別。省略 = すべて。 */
+  mediaTypes?: string[];
   /** 省略 = すべての種別に対応。 */
   annotationTypes?: string[];
   includesRelations: boolean;
@@ -86,8 +91,18 @@ async function build(
     const parsed = parseSchema(p.options_schema);
     let optionsSchema: Record<string, unknown> | null = null;
     let usable: Usable = { ok: true };
-    if (!(await deps.granted(source.id, permission))) {
-      usable = { ok: false, reason: `${permission} is not granted` };
+    const target: PorterTarget =
+      p.target === "assets" ? "assets" : "annotations";
+    // アセットを追加する取り込みは、ファイルを読む権限に加えて、アセットを書く権限が要る。
+    const missing = !(await deps.granted(source.id, permission))
+      ? permission
+      : kind === "import" &&
+          target === "assets" &&
+          !(await deps.granted(source.id, "assets.write"))
+        ? "assets.write"
+        : null;
+    if (missing !== null) {
+      usable = { ok: false, reason: `${missing} is not granted` };
     } else if ("error" in parsed) {
       usable = { ok: false, reason: parsed.error };
     } else {
@@ -104,11 +119,15 @@ async function build(
       title: sanitizeText(p.title, TITLE_MAX),
       fileExtensions: p.file_extensions.map((e) => sanitizeText(e, EXT_MAX)),
       output: p.output === "folder" ? "folder" : "file",
+      target,
       includesRelations: p.includes_relations,
       includesGroups: p.includes_groups,
       optionsSchema,
       usable,
     };
+    if (p.media_types) {
+      entry.mediaTypes = p.media_types.map((t) => sanitizeText(t, TYPE_MAX));
+    }
     if (p.annotation_types) {
       entry.annotationTypes = p.annotation_types.map((t) =>
         sanitizeText(t, TYPE_MAX),

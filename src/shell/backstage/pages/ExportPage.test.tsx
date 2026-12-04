@@ -19,6 +19,7 @@ const csv: PorterEntry = {
   title: "CSV",
   fileExtensions: [".csv"],
   output: "file",
+  target: "annotations",
   includesRelations: false,
   includesGroups: false,
   optionsSchema: null,

@@ -16,6 +16,7 @@ const rectOnly: PorterEntry = {
   title: "RectOnly",
   fileExtensions: [".json"],
   output: "file",
+  target: "annotations",
   annotationTypes: ["rect"],
   includesRelations: false,
   includesGroups: false,

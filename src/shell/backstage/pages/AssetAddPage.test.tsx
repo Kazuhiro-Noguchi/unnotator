@@ -250,6 +250,35 @@ describe("同じ名前で中身が違うとき", () => {
   });
 });
 
+describe("追加先を変えて衝突が無くなったとき", () => {
+  it("前に上書きを選んでいても、衝突が 0 件なら確認を求めず、別名の扱いで実行する", async () => {
+    const { port } = setup();
+    await click(".asset-add-pick-files");
+    q<HTMLInputElement>(
+      'input[name="asset-add-conflict"][value="overwrite"]',
+    )?.click();
+    await tick();
+    expect(runButton()?.disabled).toBe(true);
+
+    vi.mocked(port.plan).mockResolvedValueOnce(
+      plan({ conflicts: 0, impact: [] }),
+    );
+    const dest = q<HTMLInputElement>(".asset-add-dest");
+    if (dest === null) throw new Error("追加先の入力が無い");
+    dest.value = "docs";
+    dest.dispatchEvent(new Event("change", { bubbles: true }));
+    await tick();
+    expect(runButton()?.disabled).toBe(false);
+    await click(".asset-add-run");
+    expect(port.run).toHaveBeenCalledWith(
+      ["/in/a.png", "/in/b.png"],
+      "docs",
+      "rename",
+      false,
+    );
+  });
+});
+
 describe("追加先を入力した直後に実行する", () => {
   // 入力欄の change は、実行ボタンを押した瞬間（フォーカスが外れたとき）に起きる。
   // その再計算でボタンが一瞬でも無効になると、押した操作（click）が失われる。

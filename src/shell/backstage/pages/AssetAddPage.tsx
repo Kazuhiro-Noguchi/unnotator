@@ -51,6 +51,8 @@ export default function AssetAddPage(props: { deps: AssetAddDeps }) {
   const [result, setResult] = createSignal<AssetAddDone | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   let sequence = 0;
+  // 追加先を変えた直後の下見のやり直し。実行はこれを待つ。
+  let replanning: Promise<void> | null = null;
 
   onCleanup(deps.port.onProgress((p) => setProgress(p)));
 
@@ -75,19 +77,31 @@ export default function AssetAddPage(props: { deps: AssetAddDeps }) {
     return null;
   });
 
+  // やり直しの間も、前の下見は消さない。消すと「実行」が一瞬だけ無効になり、
+  // 追加先を入力した直後にボタンを押した操作（入力欄が外れる → change → やり直し）が失われる。
   async function refreshPlan(): Promise<void> {
     const mine = ++sequence;
     setError(null);
-    setPlan(null);
-    if (sources().length === 0) return;
+    if (sources().length === 0) {
+      setPlan(null);
+      return;
+    }
     try {
       const next = await deps.port.plan(sources(), dest().trim());
       if (mine === sequence) setPlan(next);
     } catch (e) {
       if (mine === sequence) {
+        setPlan(null);
         setError(failureText(e, t("assetAdd.error.plan")));
       }
     }
+  }
+
+  function replan(): void {
+    const task = refreshPlan().finally(() => {
+      if (replanning === task) replanning = null;
+    });
+    replanning = task;
   }
 
   async function pick(kind: "files" | "folder"): Promise<void> {
@@ -99,6 +113,7 @@ export default function AssetAddPage(props: { deps: AssetAddDeps }) {
     setSources(list);
     setResult(null);
     setConfirmed(false);
+    setPlan(null);
     await refreshPlan();
   }
 
@@ -109,6 +124,12 @@ export default function AssetAddPage(props: { deps: AssetAddDeps }) {
 
   async function execute(): Promise<void> {
     if (problem() !== null) return;
+    if (replanning !== null) {
+      // 追加先を変えた直後。やり直した下見を待つ。新しく「同じ名前で中身が違う」ものが出たら、実行せずに選択肢を見せる。
+      const before = plan()?.conflicts ?? 0;
+      await replanning;
+      if (problem() !== null || (plan()?.conflicts ?? 0) > before) return;
+    }
     setError(null);
     setResult(null);
     setProgress(null);
@@ -180,7 +201,7 @@ export default function AssetAddPage(props: { deps: AssetAddDeps }) {
           onInput={(event) => setDest(event.currentTarget.value)}
           onChange={(event) => {
             setDest(event.currentTarget.value);
-            void refreshPlan();
+            replan();
           }}
         />
       </div>

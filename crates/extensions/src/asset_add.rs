@@ -308,7 +308,9 @@ impl AssetAdder {
                 return Err(TransferError::Cancelled);
             }
             let path = entry.path();
-            let meta = fs::symlink_metadata(&path)?;
+            // 列挙で得た情報を使う（リンクはたどらない）。パスで引き直すと、Windows は末尾が `.` の名前を
+            // `trail.` → `trail` に直して「見つかりません」になり、名前で断る前に全体が止まる。
+            let meta = entry.metadata()?;
             if is_link(&meta) {
                 plan.links_ignored += 1;
                 continue;
@@ -408,7 +410,8 @@ impl AssetAdder {
                 return Err(TransferError::Cancelled);
             }
             let path = entry.path();
-            let meta = fs::symlink_metadata(&path)?;
+            // 下見と同じ理由で、パスで引き直さない。
+            let meta = entry.metadata()?;
             if is_link(&meta) {
                 report.links_ignored += 1;
                 continue;

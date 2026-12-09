@@ -250,6 +250,59 @@ describe("同じ名前で中身が違うとき", () => {
   });
 });
 
+describe("追加先を入力した直後に実行する", () => {
+  // 入力欄の change は、実行ボタンを押した瞬間（フォーカスが外れたとき）に起きる。
+  // その再計算でボタンが一瞬でも無効になると、押した操作（click）が失われる。
+  const typeDestAndHold = async (port: AssetAddPort) => {
+    let release: (value: AssetAddPlan) => void = () => {};
+    vi.mocked(port.plan).mockImplementationOnce(
+      () =>
+        new Promise<AssetAddPlan>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const dest = q<HTMLInputElement>(".asset-add-dest");
+    if (dest === null) throw new Error("追加先の入力が無い");
+    dest.value = "docs";
+    dest.dispatchEvent(new Event("change", { bubbles: true }));
+    return release;
+  };
+
+  it("下見の再計算中でも、実行のボタンは無効にならない", async () => {
+    const { port } = setup({ plan: plan({ conflicts: 0 }) });
+    await click(".asset-add-pick-files");
+    const release = await typeDestAndHold(port);
+    expect(runButton()?.disabled).toBe(false);
+    release(plan({ conflicts: 0 }));
+    await tick();
+  });
+
+  it("再計算中に実行を押すと、再計算の結果を待ってから、新しい追加先で実行する", async () => {
+    const { port } = setup({ plan: plan({ conflicts: 0 }) });
+    await click(".asset-add-pick-files");
+    const release = await typeDestAndHold(port);
+    runButton()?.click();
+    await tick();
+    expect(port.run).not.toHaveBeenCalled();
+    release(plan({ conflicts: 0 }));
+    await tick();
+    expect(port.run).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(port.run).mock.calls[0]?.[1]).toBe("docs");
+  });
+
+  it("再計算の結果、同名で中身が違うものが出たら、実行せずに選択肢を見せる", async () => {
+    const { port } = setup({ plan: plan({ conflicts: 0 }) });
+    await click(".asset-add-pick-files");
+    const release = await typeDestAndHold(port);
+    runButton()?.click();
+    await tick();
+    release(plan({ conflicts: 2 }));
+    await tick();
+    expect(port.run).not.toHaveBeenCalled();
+    expect(q(".asset-add-conflict")).not.toBeNull();
+  });
+});
+
 describe("実行と結果", () => {
   it("結果の件数を出し、通知する。続けて選び直せる", async () => {
     const { deps } = setup({

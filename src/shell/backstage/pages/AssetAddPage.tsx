@@ -65,7 +65,11 @@ export default function AssetAddPage(props: { deps: AssetAddDeps }) {
     }
     return total;
   });
-  const needsConfirm = () => conflict() === "overwrite";
+  // 上書きの確認は、同じ名前で中身が違うものが実際にあるときだけ。追加先を変えて衝突が消えたら、前の選択は効かせない。
+  const hasConflicts = () => (plan()?.conflicts ?? 0) > 0;
+  const needsConfirm = () => conflict() === "overwrite" && hasConflicts();
+  const effectiveConflict = (): AddConflict =>
+    hasConflicts() ? conflict() : "rename";
   const problem = createMemo(() => {
     if (running()) return "assetAdd.reason.running" as const;
     if (sources().length === 0 || plan() === null) {
@@ -138,7 +142,7 @@ export default function AssetAddPage(props: { deps: AssetAddDeps }) {
       const done = await deps.port.run(
         sources(),
         dest().trim(),
-        conflict(),
+        effectiveConflict(),
         needsConfirm() && confirmed(),
       );
       setResult(done);

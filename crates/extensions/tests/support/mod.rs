@@ -9,6 +9,18 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde_json::{Value, json};
 
+/// 名前の末尾が `.` や空白のファイルを書く。Windows は通常の経路だと名前を `trail.` → `trail` に直して
+/// しまうので、`\\?\` の形（名前を直さない経路）で書く。他の OS は普通に書く。
+pub fn write_verbatim(path: &Path, bytes: &[u8]) {
+    #[cfg(windows)]
+    {
+        let verbatim = PathBuf::from(format!(r"\\?\{}", path.display()));
+        std::fs::write(verbatim, bytes).expect("書ける");
+    }
+    #[cfg(not(windows))]
+    std::fs::write(path, bytes).expect("書ける");
+}
+
 /// 一時フォルダ。破棄すると中身ごと消える。
 pub struct TempDir {
     path: PathBuf,

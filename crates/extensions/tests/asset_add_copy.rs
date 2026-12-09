@@ -549,3 +549,26 @@ fn progress_called_once_per_file_including_existing_and_skipped_in_deterministic
     );
     assert_no_temp_files(&t.path().join("dest"));
 }
+
+#[test]
+fn copy_folder_lists_a_name_ending_with_a_dot_as_rejected_and_keeps_going() {
+    let t = TempDir::new();
+    let src = t.path().join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("ok.png"), b"OK").unwrap();
+    support::write_verbatim(&src.join("trail."), b"X");
+
+    let mut a = adder(&t, ConflictPolicy::Rename);
+    let cancel = AtomicBool::new(false);
+    let report = a.copy_folder(&src, None, &cancel, &mut |_| {}).unwrap();
+
+    assert_eq!(report.added, 1);
+    assert_eq!(
+        report.rejected,
+        vec![("trail.".to_owned(), "trailing_dot_or_space".to_owned())]
+    );
+    assert_eq!(
+        collect_all_rel(&t.path().join("dest")),
+        vec!["ok.png".to_owned()]
+    );
+}

@@ -130,3 +130,23 @@ fn plan_file_classifies_one_file() {
         .unwrap();
     assert_eq!((plan.existing, plan.conflicts.len()), (1, 0));
 }
+
+#[test]
+fn plan_folder_lists_a_name_ending_with_a_dot_as_rejected_and_keeps_going() {
+    // Windows は `trail.` を `trail` に直すので、名前の検査より前にファイルを調べると
+    // 「見つかりません」で下見全体が止まる。名前で断るだけで、止めてはいけない。
+    let t = TempDir::new();
+    let (adder, src, _dest) = setup(&t);
+    fs::write(src.join("ok.png"), b"OK").unwrap();
+    support::write_verbatim(&src.join("trail."), b"X");
+
+    let plan = adder
+        .plan_folder(&src, None, &AtomicBool::new(false))
+        .unwrap();
+    assert_eq!(plan.files, 1);
+    assert_eq!(plan.new, 1);
+    assert_eq!(
+        plan.rejected,
+        vec![("trail.".to_owned(), "trailing_dot_or_space".to_owned())]
+    );
+}
